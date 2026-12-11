@@ -1,0 +1,2 @@
+# Shellscripts altijd met Unix-regeleindes, anders faalt bash op Windows.
+*.sh text eol=lf

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Positie-reconstructie tests</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}li{margin:2px 0}iframe{width:1px;height:1px;border:0;opacity:0}</style>
+</head>
+<body>
+<h1>Positie-reconstructie tests</h1>
+<p><code>spelerPositiesInWedstrijd()</code> uit <code>index.html</code> met formatiewissels tijdens Live (posities verslepen / ander systeem). Laadt de app in een verborgen iframe; zet <code>fcp_custom_formaties</code> na afloop terug. Open via een lokale server, bv. <code>http://localhost:8935/tests/positie-reconstructie-test.html</code> — <strong>niet</strong> op een origin met een echte sessie.</p>
+<ul id="uitslag"></ul>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const resultaten = [];
+function testGelijk(naam, verwacht, werkelijk) {
+  const ok = JSON.stringify(verwacht) === JSON.stringify(werkelijk);
+  resultaten.push({ naam, ok, tekst: ok ? '' : ' — verwacht ' + JSON.stringify(verwacht) + ', kreeg ' + JSON.stringify(werkelijk) });
+}
+function test(naam, fn) {
+  try { fn(); } catch (e) { resultaten.push({ naam, ok: false, tekst: ' — ' + e.name + ': ' + e.message }); }
+}
+function toon() {
+  const ul = document.getElementById('uitslag');
+  resultaten.forEach(r => { const li = document.createElement('li'); li.textContent = (r.ok ? '✅ ' : '❌ ') + r.naam + r.tekst; ul.appendChild(li); });
+  const fout = resultaten.filter(r => !r.ok).length;
+  document.title = (fout ? '❌ ' + fout + ' fout' : '✅ alles groen') + ' — Positie-reconstructie tests';
+  console.log(document.title);
+}
+document.getElementById('app').addEventListener('load', () => setTimeout(() => {
+  const app = document.getElementById('app').contentWindow;
+  const bewaar = app.localStorage.getItem('fcp_custom_formaties');
+  try {
+    // 4-2-2-2 met ingebouwde namen, als eigen systeem zodat de test niet van FORMATIES_BUILTIN afhangt.
+    const basisPos = [
+      { id: 'GK', label: 'GK', x: 50, y: 88 }, { id: 'LB', label: 'VV-L', x: 14, y: 72 }, { id: 'CB_L', label: 'CV-L', x: 36, y: 75 },
+      { id: 'CB_R', label: 'CV-R', x: 64, y: 75 }, { id: 'RB', label: 'VV-R', x: 86, y: 72 }, { id: 'VM_L', label: 'MID-L', x: 36, y: 53 },
+      { id: 'VM_R', label: 'MID-R', x: 64, y: 53 }, { id: 'AM_L', label: 'AM-L', x: 24, y: 36 }, { id: 'AM_R', label: 'AM-R', x: 76, y: 36 },
+      { id: 'ST_L', label: 'AANV-L', x: 14, y: 16 }, { id: 'ST_R', label: 'AANV-R', x: 86, y: 16 },
+    ];
+    const basis = app.maakWedstrijdFormatie(basisPos, null, 't_basis'); basis.titel = '4-2-2-2 test';
+    const gesleept = app.maakWedstrijdFormatie(app.formatieLabelsNaSlepen(basisPos, basisPos.map(p => p.id === 'LB' ? { ...p, x: 10, y: 50 } : p)), 'w1', 't_wf1');
+    // "Formatie wijzigen" naar een systeem waarin LB en RB van kant ruilen (andere naam, zelfde rol)
+    const gespiegeld = app.maakWedstrijdFormatie(basisPos.map(p => p.id === 'LB' ? { ...p, x: 86, label: 'VV-R' } : p.id === 'RB' ? { ...p, x: 14, label: 'VV-L' } : p), null, 't_spiegel');
+    app.localStorage.setItem('fcp_custom_formaties', JSON.stringify([basis, gesleept, gespiegeld]));
+    const lineup = Object.fromEntries(basisPos.map(p => [p.id, 's_' + p.id]));
+    const w = { id: 'w1', formatie: 't_basis', wed_lineup: lineup };
+    const fw = [{ wedstrijd_id: 'w1', formatie_id: 't_wf1', lineup, wedstrijd_minuut: 40, created_at: '2026-12-13T10:40:00Z' }];
+    const pos = (sp, ws, pw, f) => app.spelerPositiesInWedstrijd(sp, w, ws || [], pw || [], f);
+
+    test('zonder formatiewissel: linksback = VV-L', () => testGelijk('zonder formatiewissel: linksback = VV-L', ['VV-L'], pos('s_LB', [], [], [])));
+    // Eis gebruiker 2026-12-13: verdediger naar het middenveld telt daarna als middenvelder.
+    test('verdediger naar middenveld gesleept: VV-L én MID-L', () => testGelijk('verdediger naar middenveld gesleept: VV-L én MID-L', ['VV-L', 'MID-L'], pos('s_LB', [], [], fw)));
+    // Review 2026-12-13: alleen een naamswijziging binnen dezelfde rol is geen nieuwe positie.
+    test('centrale verdediger alleen hernoemd (CV-L → DEF-L): geen tweede positie', () => testGelijk('centrale verdediger alleen hernoemd (CV-L → DEF-L): geen tweede positie', ['CV-L'], pos('s_CB_L', [], [], fw)));
+    test('spits ongewijzigd: AANV-L', () => testGelijk('spits ongewijzigd: AANV-L', ['AANV-L'], pos('s_ST_L', [], [], fw)));
+    test('invaller na de formatiewissel op de gesleepte plek: MID-L', () => {
+      const ws = [{ speler_id: 's_LB', moment: 'eruit', wedstrijd_minuut: 60, created_at: '2026-12-13T11:00:00Z' }, { speler_id: 'inv', moment: 'erin', wedstrijd_minuut: 60, created_at: '2026-12-13T11:00:01Z' }];
+      testGelijk('invaller na de formatiewissel op de gesleepte plek: MID-L', ['MID-L'], pos('inv', ws, [], fw));
+    });
+    test('ruil vlak vóór de formatiewissel wordt niet dubbel toegepast', () => {
+      const pw = [{ speler_a: 's_ST_L', positie_a: 'ST_L', speler_b: 's_ST_R', positie_b: 'ST_R', wedstrijd_minuut: 40, created_at: '2026-12-13T10:39:30Z' }];
+      const fw2 = [{ ...fw[0], lineup: { ...lineup, ST_L: 's_ST_R', ST_R: 's_ST_L' } }];
+      testGelijk('ruil vlak vóór de formatiewissel wordt niet dubbel toegepast', ['AANV-L', 'AANV-R'], pos('s_ST_L', [], pw, fw2));
+    });
+    test('ander systeem gekozen, linksback naar de rechterkant (VV-L → VV-R): wél nieuwe positie', () => {
+      const fw3 = [{ wedstrijd_id: 'w1', formatie_id: 't_spiegel', lineup, wedstrijd_minuut: 30, created_at: '2026-12-13T10:30:00Z' }];
+      testGelijk('ander systeem gekozen, linksback naar de rechterkant (VV-L → VV-R): wél nieuwe positie', ['VV-L', 'VV-R'], pos('s_LB', [], [], fw3));
+    });
+    test('naam verandert zonder beweging bij ander systeem: geen nieuwe positie', () => {
+      const hernoemd = app.maakWedstrijdFormatie(basisPos.map(p => p.id === 'CB_L' ? { ...p, label: 'DEF-L' } : p), null, 't_hernoemd');
+      const lijst = JSON.parse(app.localStorage.getItem('fcp_custom_formaties')); lijst.push(hernoemd); app.localStorage.setItem('fcp_custom_formaties', JSON.stringify(lijst));
+      const fw4 = [{ wedstrijd_id: 'w1', formatie_id: 't_hernoemd', lineup, wedstrijd_minuut: 30, created_at: '2026-12-13T10:30:00Z' }];
+      testGelijk('naam verandert zonder beweging bij ander systeem: geen nieuwe positie', ['CV-L'], pos('s_CB_L', [], [], fw4));
+    });
+// Review 2 (2026-12-13): in 4-3-3 heten de vleugelspitsen AM-L/AM-R (middenrol)
+    // maar staan ze in de voorlinie. Spits naar het middenveld slepen hernoemt de
+    // voorlinie; de vleugelspitsen bewegen niet en mogen geen extra positie krijgen.
+    test('4-3-3: niet-bewogen vleugelspits krijgt geen extra positie', () => {
+      const p433 = app.eval('FORMATIES_BUILTIN')['433a'].pos.map(p => ({ id: p.id, x: p.x, y: p.y, label: p.label }));
+      const wf433 = app.maakWedstrijdFormatie(app.formatieLabelsNaSlepen(p433, p433.map(p => p.id === 'ST' ? { ...p, y: 45 } : p)), 'w2', 't_wf433');
+      const lijst = JSON.parse(app.localStorage.getItem('fcp_custom_formaties')); lijst.push(wf433); app.localStorage.setItem('fcp_custom_formaties', JSON.stringify(lijst));
+      const lu = Object.fromEntries(p433.map(p => [p.id, 'k_' + p.id]));
+      const w2 = { id: 'w2', formatie: '433a', wed_lineup: lu };
+      const fw5 = [{ wedstrijd_id: 'w2', formatie_id: 't_wf433', lineup: lu, wedstrijd_minuut: 30, created_at: '2026-12-13T10:30:00Z' }];
+      testGelijk('4-3-3: niet-bewogen vleugelspits krijgt geen extra positie',
+        [['AM-L'], 2], [app.spelerPositiesInWedstrijd('k_LW', w2, [], [], fw5), app.spelerPositiesInWedstrijd('k_ST', w2, [], [], fw5).length]);
+    });
+    test('formatiewissel naar onbekend systeem wordt genegeerd', () => testGelijk('formatiewissel naar onbekend systeem wordt genegeerd', ['VV-L'], pos('s_LB', [], [], [{ ...fw[0], formatie_id: 'bestaat-niet' }])));
+    test('onzin-invoer crasht niet', () => testGelijk('onzin-invoer crasht niet', [], app.spelerPositiesInWedstrijd('x', w, null, null, [null, { lineup: 'kapot' }, { formatie_id: 't_wf1', lineup: [] }])));
+    test('oude aanroep met 4 argumenten werkt nog', () => testGelijk('oude aanroep met 4 argumenten werkt nog', ['VV-L'], app.spelerPositiesInWedstrijd('s_LB', w, [], [])));
+  } catch (e) {
+    resultaten.push({ naam: 'opzet', ok: false, tekst: ' — ' + e.name + ': ' + e.message });
+  } finally {
+    if (bewaar === null) app.localStorage.removeItem('fcp_custom_formaties'); else app.localStorage.setItem('fcp_custom_formaties', bewaar);
+    toon();
+  }
+}, 500));
+</script>
+</body>
+</html>

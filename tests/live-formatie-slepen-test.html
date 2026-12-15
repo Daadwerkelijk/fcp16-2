@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live-formatie-slepen tests</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}li{margin:2px 0}</style>
+</head>
+<body>
+<h1>Live-formatie-slepen tests</h1>
+<p>Pure logica uit <code>app.js</code> voor posities verslepen tijdens Live: positienamen per linie, wedstrijd-eigen systeem, lijstfilter. Open via een lokale server, bv. <code>http://localhost:8935/tests/live-formatie-slepen-test.html</code>.</p>
+<ul id="uitslag"></ul>
+<script src="../app.js"></script>
+<script>
+const resultaten = [];
+function testGelijk(naam, verwacht, werkelijk) {
+  const ok = JSON.stringify(verwacht) === JSON.stringify(werkelijk);
+  resultaten.push({ naam, ok, tekst: ok ? '' : ' — verwacht ' + JSON.stringify(verwacht) + ', kreeg ' + JSON.stringify(werkelijk) });
+}
+function test(naam, fn) {
+  try { fn(); } catch (e) { resultaten.push({ naam, ok: false, tekst: ' — ' + e.name + ': ' + e.message }); }
+}
+// 4-3-3 in logische coördinaten (y=100 eigen doel): 4 achter, 3 midden, 3 voor.
+const vier33 = [
+  { id: 'GK', x: 50, y: 88 }, { id: 'LB', x: 14, y: 72 }, { id: 'CB_L', x: 36, y: 75 }, { id: 'CB_R', x: 64, y: 75 }, { id: 'RB', x: 86, y: 72 },
+  { id: 'CM_L', x: 30, y: 50 }, { id: 'CM_C', x: 50, y: 52 }, { id: 'CM_R', x: 70, y: 50 },
+  { id: 'LW', x: 16, y: 20 }, { id: 'ST', x: 50, y: 14 }, { id: 'RW', x: 84, y: 20 },
+];
+const labelsVan = lijst => Object.fromEntries(formatieLabelsVoorPosities(lijst).map(p => [p.id, p.label]));
+
+test('linie per hoogte: achter > 60, midden 35-60, voor < 35', () => {
+  testGelijk('linie per hoogte: achter > 60, midden 35-60, voor < 35', ['achter', 'midden', 'midden', 'voor'],
+    [61, 60, 35, 34].map(formatieLinieVan));
+});
+test('labels per linie, van links naar rechts', () => {
+  testGelijk('labels per linie, van links naar rechts',
+    { GK: 'GK', LB: 'DEF-L', CB_L: 'DEF-CL', CB_R: 'DEF-CR', RB: 'DEF-R', CM_L: 'MID-L', CM_C: 'MID-C', CM_R: 'MID-R', LW: 'AANV-L', ST: 'AANV-C', RW: 'AANV-R' },
+    labelsVan(vier33));
+});
+// Gebruikerseis 2026-12-13: van 4-3-3 naar 3-4-3 → die ene verdediger is daarna middenvelder.
+test('verdediger naar middenlinie gesleept wordt middenvelder (4-3-3 → 3-4-3)', () => {
+  const gesleept = vier33.map(p => p.id === 'LB' ? { ...p, x: 10, y: 50 } : p);
+  const l = labelsVan(gesleept);
+  testGelijk('verdediger naar middenlinie gesleept wordt middenvelder (4-3-3 → 3-4-3)',
+    { LB: 'MID-L', CB_L: 'DEF-L', CM_L: 'MID-CL', titel: '3-4-3' },
+    { LB: l.LB, CB_L: l.CB_L, CM_L: l.CM_L, titel: formatieTitelVoorPosities(gesleept) });
+});
+// 4-2-2-2 → 3-5-2: vijf in één linie moet ook leesbare namen geven, geen "MID-1".
+test('vijf in één linie: L, CL, C, CR, R', () => {
+  const vijf = [10, 30, 50, 70, 90].map((x, i) => ({ id: 'M' + i, x, y: 50 }));
+  testGelijk('vijf in één linie: L, CL, C, CR, R', ['MID-L', 'MID-CL', 'MID-C', 'MID-CR', 'MID-R'],
+    formatieLabelsVoorPosities(vijf).map(p => p.label));
+});
+test('id blijft gelijk na slepen (opstelling hoeft niet omgezet)', () => {
+  const gesleept = vier33.map(p => p.id === 'LB' ? { ...p, y: 50 } : p);
+  testGelijk('id blijft gelijk na slepen (opstelling hoeft niet omgezet)', vier33.map(p => p.id),
+    formatieLabelsVoorPosities(gesleept).map(p => p.id));
+});
+test('labels muteren de invoer niet', () => {
+  const kopie = JSON.parse(JSON.stringify(vier33));
+  formatieLabelsVoorPosities(kopie);
+  testGelijk('labels muteren de invoer niet', JSON.stringify(vier33), JSON.stringify(kopie));
+});
+test('titel van 4-3-3', () => {
+  testGelijk('titel van 4-3-3', '4-3-3', formatieTitelVoorPosities(vier33));
+});
+
+// Review 2026-12-13: na één sleep mogen niet alle spelers stil nieuwe namen
+// krijgen. Een linie houdt haar namen zolang dezelfde posities erin staan in
+// dezelfde links-rechts-volgorde; alleen een veranderde linie krijgt nieuwe namen.
+const ingebouwd = [ // 4-2-2-2 zoals FORMATIES_BUILTIN['4222']
+  { id: 'GK', label: 'GK', x: 50, y: 88 }, { id: 'LB', label: 'VV-L', x: 14, y: 72 }, { id: 'CB_L', label: 'CV-L', x: 36, y: 75 },
+  { id: 'CB_R', label: 'CV-R', x: 64, y: 75 }, { id: 'RB', label: 'VV-R', x: 86, y: 72 }, { id: 'VM_L', label: 'MID-L', x: 36, y: 53 },
+  { id: 'VM_R', label: 'MID-R', x: 64, y: 53 }, { id: 'AM_L', label: 'AM-L', x: 24, y: 36 }, { id: 'AM_R', label: 'AM-R', x: 76, y: 36 },
+  { id: 'ST_L', label: 'AANV-L', x: 14, y: 16 }, { id: 'ST_R', label: 'AANV-R', x: 86, y: 16 },
+];
+const namenNa = nieuw => Object.fromEntries(formatieLabelsNaSlepen(ingebouwd, nieuw).map(p => [p.id, p.label]));
+test('binnen de linie verschoven (zelfde volgorde): alle namen blijven', () => {
+  const n = namenNa(ingebouwd.map(p => p.id === 'LB' ? { ...p, x: 20, y: 68 } : p));
+  testGelijk('binnen de linie verschoven (zelfde volgorde): alle namen blijven', ingebouwd.map(p => p.label), ingebouwd.map(p => n[p.id]));
+});
+test('verdediger naar middenveld: alleen verdediging en middenveld krijgen nieuwe namen', () => {
+  const n = namenNa(ingebouwd.map(p => p.id === 'LB' ? { ...p, x: 10, y: 50 } : p));
+  testGelijk('verdediger naar middenveld: alleen verdediging en middenveld krijgen nieuwe namen',
+    { LB: 'MID-L', CB_L: 'DEF-L', RB: 'DEF-R', ST_L: 'AANV-L', ST_R: 'AANV-R', GK: 'GK' },
+    { LB: n.LB, CB_L: n.CB_L, RB: n.RB, ST_L: n.ST_L, ST_R: n.ST_R, GK: n.GK });
+});
+test('volgorde in een linie omgedraaid: die linie krijgt nieuwe namen', () => {
+  const n = namenNa(ingebouwd.map(p => p.id === 'ST_L' ? { ...p, x: 95 } : p));
+  testGelijk('volgorde in een linie omgedraaid: die linie krijgt nieuwe namen', { ST_R: 'AANV-L', ST_L: 'AANV-R', LB: 'VV-L' }, { ST_R: n.ST_R, ST_L: n.ST_L, LB: n.LB });
+});
+test('maakWedstrijdFormatie houdt meegegeven namen', () => {
+  const f = maakWedstrijdFormatie(formatieLabelsNaSlepen(ingebouwd, ingebouwd.map(p => p.id === 'LB' ? { ...p, x: 20, y: 68 } : p)), 'w1', 'wf2');
+  testGelijk('maakWedstrijdFormatie houdt meegegeven namen', ['VV-L', 'verdediger'], [f.posities.find(p => p.id === 'LB').label, f.posities.find(p => p.id === 'LB').rol]);
+});
+test('rol van een positienaam', () => {
+  testGelijk('rol van een positienaam', ['verdediger', 'verdediger', 'midden', 'midden', 'aanval', 'keeper'],
+    ['VV-L', 'DEF-CL', 'AM-L', 'MID-CR', 'AANV-C', 'GK'].map(rolVanPositieLabel));
+});
+test('namen na slepen met onzin-invoer crasht niet', () => {
+  testGelijk('namen na slepen met onzin-invoer crasht niet', [0, 1], [formatieLabelsNaSlepen(null, null).length, formatieLabelsNaSlepen(null, [{ id: 'A', x: 50, y: 50 }]).length]);
+});
+
+// Wedstrijd-eigen systeem
+test('maakWedstrijdFormatie: record met wedstrijd_id, labels, rol en ronde coördinaten', () => {
+  const gesleept = vier33.map(p => p.id === 'LB' ? { ...p, x: 10.4, y: 49.6 } : p);
+  const f = maakWedstrijdFormatie(gesleept, 'w1', 'wf1');
+  const lb = f.posities.find(p => p.id === 'LB');
+  testGelijk('maakWedstrijdFormatie: record met wedstrijd_id, labels, rol en ronde coördinaten',
+    { id: 'wf1', titel: '3-4-3 (deze wedstrijd)', spelvorm: 11, wedstrijd_id: 'w1', lb: { id: 'LB', x: 10, y: 50, rol: 'midden', label: 'MID-L' }, gk: 'keeper' },
+    { id: f.id, titel: f.titel, spelvorm: f.spelvorm, wedstrijd_id: f.wedstrijd_id, lb, gk: f.posities.find(p => p.id === 'GK').rol });
+});
+test('normaliseren gebruikt opgeslagen label, anders afgeleid van id', () => {
+  const n = normaliseerCustomFormatie({ id: 'x', titel: 'T', spelvorm: 11, posities: [{ id: 'LB', x: 10, y: 50, rol: 'midden', label: 'MID-L' }, { id: 'DEF_R', x: 80, y: 70, rol: 'verdediger' }] });
+  testGelijk('normaliseren gebruikt opgeslagen label, anders afgeleid van id', ['MID-L', 'DEF-R'], n.pos.map(p => p.label));
+});
+test('normaliseren neemt wedstrijdId mee', () => {
+  testGelijk('normaliseren neemt wedstrijdId mee', ['w1', null],
+    [normaliseerCustomFormatie({ id: 'a', titel: 'A', spelvorm: 11, posities: [], wedstrijd_id: 'w1' }).wedstrijdId,
+     normaliseerCustomFormatie({ id: 'b', titel: 'B', spelvorm: 11, posities: [] }).wedstrijdId]);
+});
+test('keuzelijsten tonen geen wedstrijd-eigen systemen', () => {
+  const alle = { '433': { label: '4-3-3', pos: [] }, eigen: { label: 'Eigen', pos: [], eigen: true, wedstrijdId: null }, wf1: { label: 'X', pos: [], eigen: true, wedstrijdId: 'w1' } };
+  testGelijk('keuzelijsten tonen geen wedstrijd-eigen systemen', ['433', 'eigen'], Object.keys(kiesbareFormaties(alle)));
+});
+test('lege/onzin-invoer crasht niet', () => {
+  testGelijk('lege/onzin-invoer crasht niet', [[], '—', {}],
+    [formatieLabelsVoorPosities(null), formatieTitelVoorPosities(undefined), kiesbareFormaties(null)]);
+});
+
+const ul = document.getElementById('uitslag');
+resultaten.forEach(r => { const li = document.createElement('li'); li.textContent = (r.ok ? '✅ ' : '❌ ') + r.naam + r.tekst; ul.appendChild(li); });
+const fout = resultaten.filter(r => !r.ok).length;
+document.title = (fout ? '❌ ' + fout + ' fout' : '✅ alles groen') + ' — Live-formatie-slepen tests';
+console.log(document.title);
+</script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — Posities verslepen tijdens Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../ui-v2.css">
+<link rel="stylesheet" href="../responsive-layer.css">
+<style>
+  /* Alleen preview-chrome voor deze mockup — geen nieuwe ontwerptaal, geen eigen kleuren */
+  html,body{background:var(--surface2)}
+  .mockup-banner{background:var(--accent-soft);color:var(--accent-press);font:600 12px/1.4 var(--font);text-align:center;padding:8px 14px}
+  .mockup-ctl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 14px;font:500 12px/1 var(--font);color:var(--ink3)}
+  .frame{max-width:430px;margin:0 auto;background:var(--bg);min-height:100vh;padding:14px}
+  /* Sleepbaar bolletje: zelfde .fslot/.ppill als het echte veld, alleen cursor + optiloos tijdens slepen */
+  .lps-slot{touch-action:none;cursor:grab;user-select:none}
+  .lps-slot.lps-sleept{cursor:grabbing;z-index:5}
+  .lps-slot.lps-sleept .ppill{box-shadow:0 4px 12px rgba(0,0,0,.4)}
+  .lps-wijziging{font-size:12px;color:var(--ink3);margin:8px 0 0;min-height:16px;text-align:center}
+</style>
+</head>
+<body class="v2">
+<div class="mockup-banner">Mockup — voorbeelddata, nog niet gekoppeld aan de app</div>
+<div class="mockup-ctl">
+  <span>Preview:</span>
+  <button class="chip" id="ctl-thema" onclick="wisselThema()">Thema: licht</button>
+  <button class="chip" onclick="reset()">Opnieuw beginnen</button>
+</div>
+<div class="frame">
+
+  <!-- Zo ziet het bestaande Live-blok eruit, met de nieuwe derde knop -->
+  <div class="sec">Live — 2e helft · 54'</div>
+  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn btn--secondary" style="flex:1" onclick="toast('Bestaat al: twee spelers van plek laten ruilen')">Posities wisselen</button>
+    <button class="btn btn--secondary" style="flex:1" onclick="toast('Bestaat al: een ander systeem uit de lijst kiezen')">Formatie wijzigen</button>
+    <button class="btn btn--primary" style="flex-basis:100%" onclick="openSleep()">Posities verslepen</button>
+  </div>
+  <div class="lps-wijziging" id="toast"></div>
+
+  <!-- Nieuwe sheet: zelfde .sheet-overlay/.sheet als "Formatie wijzigen" -->
+  <div class="sheet-overlay verborgen" id="sheet-slepen" onclick="if(event.target===this)sluitSleep()">
+    <div class="sheet-wrap"><div class="sheet" style="max-height:92vh;overflow-y:auto">
+      <div class="sheet-grip"></div>
+      <div class="sheet-title">Posities verslepen — <span id="lps-titel">4-2-2-2</span></div>
+      <div class="sheet-sub">Sleep een speler naar zijn nieuwe plek. De speler blijft aan zijn bolletje vast; de positienaam past zich aan.</div>
+      <div class="pitch-wrap" style="margin-top:10px"><div class="pitch" id="lps-veld" style="position:absolute;inset:0"></div></div>
+      <div class="lps-wijziging" id="lps-wijz">Nog niets verplaatst.</div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:12px 0 4px">
+        <input type="checkbox" id="lps-bewaar" onchange="document.getElementById('lps-naam-rij').hidden=!this.checked">
+        Ook bewaren als eigen systeem (voor volgende wedstrijden)
+      </label>
+      <div id="lps-naam-rij" hidden><input class="input" id="lps-naam" placeholder="Naam, bv. 4-2-2-2 met 10" style="width:100%;margin-bottom:6px"></div>
+      <button class="btn btn--primary btn--block" id="lps-ok" disabled onclick="bevestig()" style="margin-top:8px">Bevestig nieuwe posities</button>
+      <button class="btn btn--ghost btn--block" style="margin-top:8px" onclick="sluitSleep()">Annuleren</button>
+    </div></div>
+  </div>
+</div>
+
+<script>
+// Voorbeelddata — neutrale namen, 4-2-2-2 zoals in app.js (FORMATIES_BUILTIN['4222'])
+const START = [
+  { id:'GK', x:50, y:88, naam:'Keeper' }, { id:'LB', x:14, y:72, naam:'Speler 2' }, { id:'CB_L', x:36, y:75, naam:'Speler 3' },
+  { id:'CB_R', x:64, y:75, naam:'Speler 4' }, { id:'RB', x:86, y:72, naam:'Speler 5' }, { id:'VM_L', x:36, y:53, naam:'Speler 6' },
+  { id:'VM_R', x:64, y:53, naam:'Speler 7' }, { id:'AM_L', x:24, y:36, naam:'Speler 8' }, { id:'AM_R', x:76, y:36, naam:'Speler 9' },
+  { id:'ST_L', x:14, y:16, naam:'Speler 10' }, { id:'ST_R', x:86, y:16, naam:'Speler 11' },
+];
+let pos = [], origLabel = {}, sleep = null;
+// Zelfde label-/rolregels als de formatie-editor (foLinieVan/formatieZijSuffix/foBerekenAlleLabels in index.html)
+const linieVan = y => y > 60 ? 'achter' : y >= 35 ? 'midden' : 'voor';
+const zij = (i, n) => n <= 1 ? '' : n === 2 ? (i ? 'R' : 'L') : n === 3 ? ['L','C','R'][i] : n === 4 ? ['L','CL','CR','R'][i] : String(i + 1);
+function labels() {
+  const pre = { achter:'DEF', midden:'MID', voor:'AANV' }, lin = { achter:[], midden:[], voor:[] };
+  pos.forEach(p => { if (p.id === 'GK') { p.label = 'GK'; return; } lin[linieVan(p.y)].push(p); });
+  Object.values(lin).forEach(l => { l.sort((a, b) => a.x - b.x); l.forEach((p, i) => { p.label = pre[linieVan(p.y)] + (zij(i, l.length) ? '-' + zij(i, l.length) : ''); }); });
+}
+const rolClass = p => p.id === 'GK' ? 'rol-keeper' : { achter:'rol-verdediger', midden:'rol-midden', voor:'rol-aanval' }[linieVan(p.y)];
+function titel() { const t = { achter:0, midden:0, voor:0 }; pos.forEach(p => { if (p.id !== 'GK') t[linieVan(p.y)]++; }); return [t.achter, t.midden, t.voor].join('-'); }
+function render() {
+  labels();
+  document.getElementById('lps-veld').innerHTML = pos.map(p =>
+    '<div class="fslot lps-slot" data-id="' + p.id + '" style="left:' + p.x + '%;top:' + p.y + '%"><div class="ppill"><span class="ppill-rol ' + rolClass(p) + '">' + p.label + '</span><span class="ppill-nm">' + p.naam + '</span></div></div>').join('');
+  document.querySelectorAll('.lps-slot').forEach(el => el.addEventListener('pointerdown', start));
+  document.getElementById('lps-titel').textContent = titel();
+  const gewijzigd = pos.filter(p => p.label !== origLabel[p.id]);
+  document.getElementById('lps-wijz').textContent = gewijzigd.length ? gewijzigd.map(p => p.naam + ': ' + origLabel[p.id] + ' → ' + p.label).join(' · ') : (pos.some(p => p.verplaatst) ? 'Verplaatst, positienamen gelijk gebleven.' : 'Nog niets verplaatst.');
+  document.getElementById('lps-ok').disabled = !pos.some(p => p.verplaatst);
+}
+function start(ev) {
+  ev.preventDefault();
+  const el = ev.currentTarget; try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+  sleep = { id: el.dataset.id, el, pid: ev.pointerId }; el.classList.add('lps-sleept');
+  document.addEventListener('pointermove', beweeg); document.addEventListener('pointerup', stop); document.addEventListener('pointercancel', stop);
+}
+function beweeg(ev) {
+  if (!sleep || ev.pointerId !== sleep.pid) return;
+  const r = document.getElementById('lps-veld').getBoundingClientRect();
+  const p = pos.find(q => q.id === sleep.id);
+  p.x = Math.max(4, Math.min(96, (ev.clientX - r.left) / r.width * 100));
+  p.y = Math.max(6, Math.min(92, (ev.clientY - r.top) / r.height * 100));
+  p.verplaatst = true;
+  sleep.el.style.left = p.x + '%'; sleep.el.style.top = p.y + '%';
+}
+function stop() {
+  document.removeEventListener('pointermove', beweeg); document.removeEventListener('pointerup', stop); document.removeEventListener('pointercancel', stop);
+  sleep = null; render();
+}
+function openSleep() { reset(); document.getElementById('sheet-slepen').classList.remove('verborgen'); }
+function sluitSleep() { document.getElementById('sheet-slepen').classList.add('verborgen'); }
+function bevestig() {
+  const bewaar = document.getElementById('lps-bewaar').checked;
+  sluitSleep();
+  toast('🔁 Notitie: "Posities aangepast → ' + titel() + '" · publieke live-pagina toont nieuwe plekken' + (bewaar ? ' · bewaard als eigen systeem' : ' · alleen voor deze wedstrijd'));
+}
+function reset() { pos = START.map(p => ({ ...p })); labels(); origLabel = Object.fromEntries(pos.map(p => [p.id, p.label])); render(); }
+function toast(t) { document.getElementById('toast').textContent = t; }
+let thema = 'licht';
+function wisselThema() {
+  thema = thema === 'licht' ? 'donker' : 'licht';
+  if (thema === 'donker') document.documentElement.setAttribute('data-thema', 'donker'); else document.documentElement.removeAttribute('data-thema');
+  document.getElementById('ctl-thema').textContent = 'Thema: ' + thema;
+}
+reset();
+</script>
+</body>
+</html>

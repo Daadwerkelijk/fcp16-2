@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="theme-color" content="#F7F5F2">
+<title>Health Check — SportCoach</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="ui-v2.css">
+<style>
+body{max-width:480px;margin:0 auto;padding-bottom:32px;min-height:100dvh}
+.check-item{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.check-item:last-child{border-bottom:none}
+.check-icon{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;flex-shrink:0;font-weight:700}
+.check-icon.ok{background:var(--win-soft);color:var(--win)}
+.check-icon.warn{background:var(--neutral-soft);color:var(--ink2)}
+.check-icon.err{background:var(--loss-soft);color:var(--loss)}
+.check-icon.loading{background:var(--neutral-soft);color:var(--ink3)}
+.check-label{flex:1;color:var(--ink)}
+.check-detail{font-size:11px;color:var(--ink3);font-family:monospace;margin-top:1px}
+.summary{padding:14px;border-radius:var(--r-card);margin-bottom:10px;font-size:14px;font-weight:600;text-align:center}
+.summary.ok{background:var(--win-soft);color:var(--win)}
+.summary.warn{background:var(--neutral-soft);color:var(--ink2)}
+.summary.err{background:var(--loss-soft);color:var(--loss)}
+.summary.loading{background:var(--neutral-soft);color:var(--ink3)}
+</style>
+</head>
+<body class="v2">
+
+<div class="appbar">
+  <a class="btn btn--ghost btn--icon" href="index.html" aria-label="Terug"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 19l-7-7 7-7"/></svg></a>
+  <div class="appbar-h1" style="font-size:18px">Health Check</div>
+</div>
+
+<div class="pad">
+
+  <div id="summary" class="summary loading">⏳ Controle bezig...</div>
+
+  <!-- Supabase verbinding -->
+  <div class="card" style="margin-top:10px">
+    <div class="sec">🔗 Supabase verbinding</div>
+    <div id="check-verbinding"><div class="check-item"><div class="check-icon loading">⏳</div><div class="check-label">Verbinding testen...</div></div></div>
+  </div>
+
+  <!-- Tabellen -->
+  <div class="card" style="margin-top:10px">
+    <div class="sec">🗄️ Tabellen &amp; kolommen</div>
+    <div id="check-tabellen"><div class="check-item"><div class="check-icon loading">⏳</div><div class="check-label">Tabellen controleren...</div></div></div>
+  </div>
+
+  <!-- Data integriteit -->
+  <div class="card" style="margin-top:10px">
+    <div class="sec">🧹 Data integriteit</div>
+    <div id="check-data"><div class="check-item"><div class="check-icon loading">⏳</div><div class="check-label">Data controleren...</div></div></div>
+  </div>
+
+  <!-- localStorage -->
+  <div class="card" style="margin-top:10px">
+    <div class="sec">💾 Lokale opslag</div>
+    <div id="check-local"><div class="check-item"><div class="check-icon loading">⏳</div><div class="check-label">Lokale data controleren...</div></div></div>
+  </div>
+
+  <!-- Service Worker versie -->
+  <div class="card" style="margin-top:10px">
+    <div class="sec">⚙️ App versie</div>
+    <div id="check-sw"><div class="check-item"><div class="check-icon loading">⏳</div><div class="check-label">Versie ophalen...</div></div></div>
+  </div>
+
+  <button class="btn btn--primary btn--block" style="margin-top:14px" onclick="runChecks()">🔄 Opnieuw controleren</button>
+  <button class="btn btn--secondary btn--block" style="margin-top:8px" onclick="fixData()">🔧 Automatisch repareren</button>
+
+</div>
+
+<script>
+// Zelfde licht/donker/systeem-thema-logica als live.html/index.html — een
+// eigen kleine kopie, bewust: deze pagina deelt geen code met de rest van de
+// V2-bundel (net als live.html), en fcp_thema_v2 leeft toch alleen lokaal op
+// het toestel waar hij gezet is.
+const THEMA_MEDIA = window.matchMedia('(prefers-color-scheme: dark)');
+function pasThemaToe() {
+  const modus = localStorage.getItem('fcp_thema_v2') || 'systeem';
+  const effectief = modus === 'systeem' ? (THEMA_MEDIA.matches ? 'donker' : 'licht') : modus;
+  document.documentElement.setAttribute('data-thema', effectief);
+}
+THEMA_MEDIA.addEventListener('change', pasThemaToe);
+pasThemaToe();
+
+const sbUrl = localStorage.getItem('sb_url');
+const sbKey = localStorage.getItem('sb_key');
+// Deze pagina vroeg tot nu toe altijd met de kale anon-sleutel op — sinds de
+// RLS-herziening (2026-09-04) is elke tabel met een privé-regel dan leeg,
+// ongeacht of je bent ingelogd. Gebruikt nu de echte sessie-token als die er
+// nog geldig is (gemeld en uitgezocht met gebruiker 2026-09-11, bevestigd met
+// een live RLS-test in de database zelf: rechten en account bleken in orde,
+// dit was de daadwerkelijke oorzaak). Geen ververs-logica zoals
+// huidigeAuthToken() in app.js — dit is een eenmalige diagnosecontrole, geen
+// lopende sessie; is de token hier verlopen, gebruik dan even de app zelf
+// (die ververst zichzelf automatisch) en herlaad deze pagina daarna.
+const sbAccessToken = localStorage.getItem('sb_access_token');
+const sbExpiresAt = parseInt(localStorage.getItem('sb_expires_at'), 10) || 0;
+const sbAuthToken = (sbAccessToken && sbExpiresAt - Math.floor(Date.now() / 1000) > 0) ? sbAccessToken : sbKey;
+let totaalOk = 0, totaalWarn = 0, totaalErr = 0;
+
+async function sbFetch(path) {
+  try {
+    const r = await fetch(sbUrl + '/rest/v1/' + path, {
+      headers: { apikey: sbKey, Authorization: 'Bearer ' + sbAuthToken, 'Content-Type': 'application/json' }
+    });
+    if (!r.ok) return { _error: r.status, _msg: await r.text() };
+    return await r.json();
+  } catch(e) {
+    return { _error: 'network', _msg: e.message };
+  }
+}
+
+function checkItem(icon, label, detail, type) {
+  if (type === 'ok') totaalOk++;
+  else if (type === 'warn') totaalWarn++;
+  else if (type === 'err') totaalErr++;
+  const sym = type === 'ok' ? '✓' : type === 'warn' ? '⚠' : type === 'err' ? '✗' : '⏳';
+  return `<div class="check-item">
+    <div class="check-icon ${type}">${sym}</div>
+    <div>
+      <div class="check-label">${label}</div>
+      ${detail ? `<div class="check-detail">${detail}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+async function runChecks() {
+  totaalOk = 0; totaalWarn = 0; totaalErr = 0;
+  document.getElementById('summary').className = 'summary loading';
+  document.getElementById('summary').textContent = '⏳ Controle bezig...';
+
+  // ── 1. VERBINDING ──
+  let verbHtml = '';
+  if (!sbUrl || !sbKey) {
+    verbHtml = checkItem('✗', 'Geen Supabase credentials', 'Stel URL en key in via Instellingen', 'err');
+  } else {
+    verbHtml = checkItem('✓', 'Credentials aanwezig', sbUrl, 'ok');
+    const nuSec = Math.floor(Date.now() / 1000);
+    verbHtml += (sbAccessToken && sbExpiresAt - nuSec > 0)
+      ? checkItem('✓', 'Ingelogde sessie', 'Geldig, nog ' + Math.round((sbExpiresAt - nuSec) / 60) + ' minuten', 'ok')
+      : checkItem('⚠', 'Geen geldige ingelogde sessie', 'Gebruikt de anonieme sleutel — tabellen met beveiliging tonen dan niets, ook al is de verbinding zelf OK. Log in via de app en herlaad deze pagina.', 'warn');
+    const test = await sbFetch('players?select=id&limit=1');
+    if (test._error) {
+      verbHtml += checkItem('✗', 'Verbinding mislukt', 'Status: ' + test._error + ' — ' + test._msg, 'err');
+    } else {
+      verbHtml += checkItem('✓', 'Verbinding succesvol', 'Supabase bereikbaar', 'ok');
+    }
+  }
+  document.getElementById('check-verbinding').innerHTML = verbHtml;
+
+  // ── 2. TABELLEN & KOLOMMEN ──
+  let tabHtml = '';
+  if (!sbUrl || !sbKey) {
+    tabHtml = checkItem('⚠', 'Geen verbinding', 'Stel eerst Supabase in', 'warn');
+  } else {
+    // Players
+    const pl = await sbFetch('players?select=id,naam&limit=1');
+    tabHtml += pl._error
+      ? checkItem('✗', 'Tabel players', 'Fout: ' + pl._error, 'err')
+      : checkItem('✓', 'Tabel players', pl.length + ' spelers gevonden', 'ok');
+
+    // Wedstrijden kolommen
+    const wd = await sbFetch('wedstrijden?select=id,datum,gespeeld,iso_date,wed_lineup,aanwezig,afwezig,formatie&limit=1');
+    if (wd._error) {
+      const msg = wd._msg || '';
+      const missend = [];
+      if (msg.includes('gespeeld')) missend.push('gespeeld');
+      if (msg.includes('iso_date')) missend.push('iso_date');
+      if (msg.includes('wed_lineup')) missend.push('wed_lineup');
+      if (msg.includes('aanwezig')) missend.push('aanwezig');
+      if (msg.includes('afwezig')) missend.push('afwezig');
+      if (msg.includes('formatie')) missend.push('formatie');
+      tabHtml += missend.length
+        ? checkItem('✗', 'Tabel wedstrijden — ontbrekende kolommen', missend.join(', '), 'err')
+        : checkItem('✗', 'Tabel wedstrijden', 'Fout: ' + wd._error, 'err');
+    } else {
+      tabHtml += checkItem('✓', 'Tabel wedstrijden', 'Alle kolommen aanwezig', 'ok');
+    }
+
+    // Aanwezigheid kolommen
+    const aanw = await sbFetch('aanwezigheid?select=id,training_key,player_id,aanwezig,reden&limit=1');
+    if (aanw._error) {
+      tabHtml += aanw._msg?.includes('reden')
+        ? checkItem('✗', 'Tabel aanwezigheid — kolom reden ontbreekt', 'Voer SQL uit: ALTER TABLE aanwezigheid ADD COLUMN IF NOT EXISTS reden text DEFAULT \'\'', 'err')
+        : checkItem('✗', 'Tabel aanwezigheid', 'Fout: ' + aanw._error, 'err');
+    } else {
+      tabHtml += checkItem('✓', 'Tabel aanwezigheid', aanw.length + ' rijen', 'ok');
+    }
+
+    // Session notes
+    const sn = await sbFetch('session_notes?select=note_key,content&limit=1');
+    tabHtml += sn._error
+      ? checkItem('✗', 'Tabel session_notes', 'Fout: ' + sn._error, 'err')
+      : checkItem('✓', 'Tabel session_notes', 'OK', 'ok');
+
+    // Trainingsweken/-sessies (vervangt de vroegere custom_weken-blob-tabel)
+    const tw = await sbFetch('training_weken?select=id&limit=1');
+    tabHtml += tw._error
+      ? checkItem('✗', 'Tabel training_weken', 'Fout: ' + tw._error, 'err')
+      : checkItem('✓', 'Tabel training_weken', 'OK', 'ok');
+    const ts = await sbFetch('training_sessies?select=id&limit=1');
+    tabHtml += ts._error
+      ? checkItem('✗', 'Tabel training_sessies', 'Fout: ' + ts._error, 'err')
+      : checkItem('✓', 'Tabel training_sessies', 'OK', 'ok');
+  }
+  document.getElementById('check-tabellen').innerHTML = tabHtml;
+
+  // ── 3. DATA INTEGRITEIT ──
+  let dataHtml = '';
+  if (sbUrl && sbKey) {
+    // Corrupte training_keys
+    const aanwAll = await sbFetch('aanwezigheid?select=training_key');
+    if (!aanwAll._error) {
+      // Drempel opgehoogd naar 40: sessie-id's zijn nu stabiele id's (tot 36 tekens
+      // voor de eenmalig gemigreerde rijen, ~20 voor nieuwe) i.p.v. de vroegere
+      // korte cw{wi}_{si}-notatie — de "[object Object]"/"{"-check blijft het
+      // eigenlijke corruptiesignaal.
+      const corrupt = aanwAll.filter(r => r.training_key && (r.training_key.length > 40 || r.training_key.includes('[object') || r.training_key.startsWith('{')));
+      dataHtml += corrupt.length > 0
+        ? checkItem('✗', 'Corrupte training_keys gevonden', corrupt.length + ' rijen — gebruik Repareer knop', 'err')
+        : checkItem('✓', 'Training keys correct', aanwAll.length + ' rijen gecontroleerd', 'ok');
+
+      // Aanwezigheid zonder spelers
+      const pl2 = await sbFetch('players?select=id');
+      if (!pl2._error) {
+        const playerIds = pl2.map(p => p.id);
+        const orphans = aanwAll.filter(r => r.player_id && !playerIds.includes(r.player_id));
+        dataHtml += orphans.length > 0
+          ? checkItem('⚠', 'Aanwezigheid van verwijderde spelers', orphans.length + ' rijen', 'warn')
+          : checkItem('✓', 'Alle aanwezigheid gekoppeld aan spelers', 'OK', 'ok');
+      }
+    } else {
+      dataHtml += checkItem('⚠', 'Kan data integriteit niet controleren', 'Verbinding vereist', 'warn');
+    }
+
+    // Wedstrijden datum check
+    const wdAll = await sbFetch('wedstrijden?select=id,datum,iso_date');
+    if (!wdAll._error) {
+      const zonderDatum = wdAll.filter(w => !w.datum && !w.iso_date);
+      dataHtml += zonderDatum.length > 0
+        ? checkItem('⚠', 'Wedstrijden zonder datum', zonderDatum.length + ' wedstrijden', 'warn')
+        : checkItem('✓', 'Alle wedstrijden hebben datum', wdAll.length + ' gecontroleerd', 'ok');
+    }
+  } else {
+    dataHtml = checkItem('⚠', 'Geen verbinding', 'Supabase vereist', 'warn');
+  }
+  document.getElementById('check-data').innerHTML = dataHtml;
+
+  // ── 4. LOCALSTORAGE ──
+  let localHtml = '';
+  const keys = ['sb_url','sb_key','fcp_players','fcp_wed','fcp_aanw','fcp_custom_weken','fcp_thema_v2'];
+  const vereist = ['sb_url','sb_key'];
+
+  keys.forEach(k => {
+    const val = localStorage.getItem(k);
+    if (!val && vereist.includes(k)) {
+      localHtml += checkItem('✗', k, 'Ontbreekt — vereist', 'err');
+    } else if (!val) {
+      localHtml += checkItem('⚠', k, 'Niet aanwezig', 'warn');
+    } else {
+      // Check corrupte aanwezigheid in localStorage
+      if (k === 'fcp_aanw') {
+        try {
+          const aanwObj = JSON.parse(val);
+          const corrupt = Object.keys(aanwObj).filter(key => key.length > 40 || key.includes('[object') || key.startsWith('{'));
+          if (corrupt.length > 0) {
+            localHtml += checkItem('⚠', k, corrupt.length + ' corrupte keys in lokale opslag', 'warn');
+          } else {
+            const aantalSessies = Object.keys(aanwObj).length;
+            localHtml += checkItem('✓', k, aantalSessies + ' trainingen in lokale opslag', 'ok');
+          }
+        } catch(e) {
+          localHtml += checkItem('✗', k, 'Kan niet parsen — corrupt', 'err');
+        }
+      } else {
+        const preview = val.length > 40 ? val.substring(0,40) + '...' : val;
+        localHtml += checkItem('✓', k, preview, 'ok');
+      }
+    }
+  });
+  document.getElementById('check-local').innerHTML = localHtml;
+
+  // ── 5. SERVICE WORKER VERSIE ──
+  let swHtml = '';
+  try {
+    const swRes = await fetch('./sw.js?v=' + Date.now());
+    const swText = await swRes.text();
+    const match = swText.match(/CACHE\s*=\s*['"]([^'"]+)['"]/);
+    const versie = match ? match[1] : 'onbekend';
+    swHtml = checkItem('✓', 'App versie', versie, 'ok');
+    if ('serviceWorker' in navigator) {
+      let reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        // Nog niet geregistreerd (bv. omdat deze pagina rechtstreeks geopend is, zonder eerst
+        // via Start te zijn geweest) — probeer het hier alsnog, i.p.v. enkel te melden dat het ontbreekt.
+        try { reg = await navigator.serviceWorker.register('/fcp16-2/sw.js'); } catch(e) {}
+      }
+      swHtml += checkItem('✓', 'Service Worker', reg ? 'Geregistreerd' : 'Niet geregistreerd — herlaad', reg ? 'ok' : 'warn');
+    }
+  } catch(e) {
+    swHtml = checkItem('⚠', 'Versie ophalen mislukt', e.message, 'warn');
+  }
+  document.getElementById('check-sw').innerHTML = swHtml;
+
+  // ── SAMENVATTING ──
+  const sum = document.getElementById('summary');
+  if (totaalErr > 0) {
+    sum.className = 'summary err';
+    sum.textContent = '✗ ' + totaalErr + ' fouten gevonden — actie vereist';
+  } else if (totaalWarn > 0) {
+    sum.className = 'summary warn';
+    sum.textContent = '⚠ ' + totaalWarn + ' waarschuwingen — controleer aanbevolen';
+  } else {
+    sum.className = 'summary ok';
+    sum.textContent = '✓ Alles ziet er goed uit (' + totaalOk + ' checks geslaagd)';
+  }
+}
+
+async function fixData() {
+  if (!sbUrl || !sbKey) {
+    const sum = document.getElementById('summary');
+    sum.className = 'summary err'; sum.textContent = '✗ Geen Supabase verbinding';
+    return;
+  }
+  let acties = 0;
+
+  // 1. Verwijder corrupte training_keys uit Supabase — zelfde sbAuthToken als
+  // hierboven; met de kale anon-sleutel faalt dit schrijven nu stil door RLS.
+  const res = await fetch(sbUrl + '/rest/v1/aanwezigheid?training_key=like.*%7B*', {
+    method: 'DELETE',
+    headers: { apikey: sbKey, Authorization: 'Bearer ' + sbAuthToken, Prefer: 'return=minimal' }
+  });
+  if (res.ok) acties++;
+
+  // 2. Verwijder corrupte keys uit localStorage
+  const raw = localStorage.getItem('fcp_aanw');
+  if (raw) {
+    try {
+      const aanwObj = JSON.parse(raw);
+      let gewijzigd = false;
+      Object.keys(aanwObj).forEach(k => {
+        if (k.length > 40 || k.includes('[object') || k.startsWith('{')) {
+          delete aanwObj[k];
+          gewijzigd = true;
+          acties++;
+        }
+      });
+      if (gewijzigd) localStorage.setItem('fcp_aanw', JSON.stringify(aanwObj));
+    } catch(e) {}
+  }
+
+  // Geen blocking alert() — V2 toont de uitkomst gewoon even in de samenvattingsbalk
+  // vóórdat de checks automatisch opnieuw draaien.
+  const sum = document.getElementById('summary');
+  sum.className = 'summary ok';
+  sum.textContent = '✓ ' + acties + ' reparatie(s) uitgevoerd — opnieuw controleren...';
+  setTimeout(runChecks, 1200);
+}
+
+// Start automatisch
+runChecks();
+</script>
+</body>
+</html>

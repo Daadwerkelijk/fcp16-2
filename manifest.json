@@ -1,0 +1,15 @@
+{
+  "name": "SportCoach",
+  "short_name": "SportCoach",
+  "description": "Trainersapp voor FCP JO16-2 — seizoen 2026/2027",
+  "start_url": "/fcp16-2/",
+  "scope": "/fcp16-2/",
+  "display": "standalone",
+  "background_color": "#F7F5F2",
+  "theme_color": "#F7F5F2",
+  "orientation": "any",
+  "icons": [
+    { "src": "icon192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

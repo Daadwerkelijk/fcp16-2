@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redenenlijsten opslaan tests</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}li{margin:2px 0}iframe{width:390px;height:10px;visibility:hidden}</style>
+</head>
+<body>
+<h1>Redenenlijsten opslaan tests</h1>
+<p>Afwezigheids- en wisselredenen gaan bij elke wijziging ook naar Supabase (nagebootst). Laadt <code>index.html</code> in een verborgen iframe en zet de lijsten na afloop terug. Open via een lokale server, bv. <code>http://localhost:8935/tests/redenen-opslaan-test.html</code> — <strong>niet</strong> op een origin met een echte sessie.</p>
+<ul id="uitslag"></ul>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+const resultaten = [];
+function testGelijk(naam, verwacht, werkelijk) {
+  const ok = JSON.stringify(verwacht) === JSON.stringify(werkelijk);
+  resultaten.push({ naam, ok, tekst: ok ? '' : ' — verwacht ' + JSON.stringify(verwacht) + ', kreeg ' + JSON.stringify(werkelijk) });
+}
+function toon() {
+  const ul = document.getElementById('uitslag');
+  resultaten.forEach(r => { const li = document.createElement('li'); li.textContent = (r.ok ? '✅ ' : '❌ ') + r.naam + r.tekst; ul.appendChild(li); });
+  const fout = resultaten.filter(r => !r.ok).length;
+  document.title = (fout ? '❌ ' + fout + ' fout' : '✅ alles groen') + ' — Redenenlijsten opslaan tests';
+  console.log(document.title);
+}
+const wacht = ms => new Promise(r => setTimeout(r, ms));
+document.getElementById('app').addEventListener('load', () => setTimeout(async () => {
+  const app = document.getElementById('app').contentWindow;
+  const sleutels = ['fcp_abs_redenen', 'fcp_wissel_redenen', 'fcp_aanw', 'fcp_wed'];
+  const bewaar = sleutels.map(k => [k, app.localStorage.getItem(k)]);
+  // Nagebootste session_notes-tabel: elke aanroep duurt even, zoals echt netwerk.
+  let rijen = [], deleteFaalt = false, postFaalt = false;
+  app.sbFetch = async (pad, methode = 'GET', body) => {
+    await wacht(5);
+    if (methode === 'GET' || !pad.startsWith('session_notes')) return [];
+    if (methode === 'DELETE') {
+      if (deleteFaalt) return { _error: true, status: 500, message: 'test' };
+      const sleutel = pad.split('note_key=eq.')[1]; rijen = rijen.filter(r => r.note_key !== sleutel); return [];
+    }
+    if (postFaalt) return { _error: true, status: 500, message: 'test' };
+    rijen.push(body); return [body];
+  };
+  app.sbWrite = (pad, methode, body) => app.sbFetch(pad, methode, body);
+  const inDb = sleutel => rijen.filter(r => r.note_key === sleutel).map(r => JSON.parse(r.content));
+  const zet = (a, w) => { rijen = []; app.localStorage.setItem('fcp_abs_redenen', JSON.stringify(a)); app.localStorage.setItem('fcp_wissel_redenen', JSON.stringify(w)); app.localStorage.setItem('fcp_aanw', '{}'); app.localStorage.setItem('fcp_wed', '[]'); };
+  const $ = id => app.document.getElementById(id);
+  try {
+    app.eval('supabaseReady = true');
+    for (const [soort, notitie, voegToe, invoer, verplaats, verwijder, bewerk, bewaarNaam, bewerkInvoer] of [
+      ['afwezigheid', 'abs_redenen', 'voegAfwRedenToe', 'afw-reden-nieuw-input', 'verplaatsAfwReden', 'verwijderAfwReden', 'afwBewerken', 'bewaarAfwRedenNaam', 'afw-reden-lijst-v2-bewerk-input'],
+      ['wissel', 'wissel_redenen', 'voegWisselRedenToe', 'wissel-reden-nieuw-input', 'verplaatsWisselReden', 'verwijderWisselReden', 'wisselBewerken', 'bewaarWisselRedenNaam', 'wissel-reden-lijst-v2-bewerk-input'],
+    ]) {
+      zet(['A', 'B'], ['A', 'B']);
+      $(invoer).value = 'C'; app[voegToe](); await wacht(60);
+      testGelijk(soort + ': toevoegen staat in Supabase', [['A', 'B', 'C']], inDb(notitie));
+      app[verplaats](0, 1); await wacht(60);
+      testGelijk(soort + ': volgorde staat in Supabase', [['B', 'A', 'C']], inDb(notitie));
+      app[bewerk](1); await wacht(30); $(bewerkInvoer).value = 'Nieuw'; await app[bewaarNaam](1); await wacht(60);
+      testGelijk(soort + ': nieuwe naam staat in Supabase', [['B', 'Nieuw', 'C']], inDb(notitie));
+      await app[verwijder](0); await wacht(60);
+      testGelijk(soort + ': verwijderen staat in Supabase', [['Nieuw', 'C']], inDb(notitie));
+      zet(['A', 'B', 'C'], ['A', 'B', 'C']);
+      app[verplaats](0, 1); app[verplaats](1, 1); app[verplaats](0, 1); await wacht(120);
+      testGelijk(soort + ': drie snelle tikken geven één rij met de laatste stand', [['C', 'B', 'A']], inDb(notitie));
+      zet(['A', 'B'], ['A', 'B']); rijen = [{ note_key: notitie, content: '["oud"]' }]; deleteFaalt = true;
+      app[verplaats](0, 1); await wacht(60); deleteFaalt = false;
+      testGelijk(soort + ': mislukt wissen geeft geen dubbele rij', [['oud']], inDb(notitie));
+      // Hernoemen terwijl de lijst niet opgeslagen kan worden: niets half doorvoeren.
+      zet(['A', 'B'], ['A', 'B']); app.localStorage.setItem('fcp_aanw', JSON.stringify({ t1: { s1: { afwezig: true, reden: 'A' } } }));
+      app[bewerk](0); await wacht(30); $(bewerkInvoer).value = 'Nieuw'; postFaalt = true; await app[bewaarNaam](0); await wacht(30); postFaalt = false;
+      testGelijk(soort + ': hernoemen mislukt: oude naam blijft overal', [['A', 'B'], 'A'], [soort === 'wissel' ? app.wisselRedenen() : app.absRedenen(), JSON.parse(app.localStorage.getItem('fcp_aanw')).t1.s1.reden]);
+      await app[bewaarNaam](0); await wacht(60);
+      testGelijk(soort + ': opnieuw proberen lukt', [['Nieuw', 'B']], inDb(notitie));
+      zet(['A', 'B', 'C'], ['A', 'B', 'C']);
+      const weg = app[verwijder](0); app[verplaats](0, 1); await weg; await wacht(60);
+      testGelijk(soort + ': verplaatsen tijdens verwijderen wist de juiste reden', [['B', 'C']], inDb(notitie));
+    }
+    const lastig = 'Z\'n "enkel" <b>';
+    zet([lastig], [lastig]);
+    app.eval("liveState={wedstrijdId:'w',lineup:{},notities:[]};wisselStap={uitPosId:'p',uitSpelerId:'s',inSpelerId:'t',stap:3}");
+    let gekozen = null; const echt = app.bevestigWissel; app.bevestigWissel = r => { gekozen = r; };
+    app.renderWisselSheet(); $('wis-redenen').querySelector('button').click(); app.bevestigWissel = echt; app.eval('liveState=null;wisselStap=null');
+    testGelijk('Live: knop werkt met leestekens in de reden', lastig, gekozen);
+    zet(['A', 'B'], ['A', 'B']); app.eval('supabaseReady = false'); app.verplaatsAfwReden(0, 1); await wacht(30);
+    testGelijk('zonder koppeling: alleen lokaal', [[], ['B', 'A']], [inDb('abs_redenen'), app.absRedenen()]);
+  } catch (e) { testGelijk('geen onverwachte fout', 'ok', e.name + ': ' + e.message); }
+  bewaar.forEach(([k, v]) => v === null ? app.localStorage.removeItem(k) : app.localStorage.setItem(k, v));
+  toon();
+}, 300));
+</script>
+</body>
+</html>

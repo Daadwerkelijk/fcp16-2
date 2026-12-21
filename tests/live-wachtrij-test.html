@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live-wachtrij tests</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}li{margin:2px 0}</style>
+</head>
+<body>
+<h1>Live-wachtrij tests</h1>
+<p>Wachtrij bij slecht bereik uit <code>app.js</code> (wachtrij*, verwerkLiveWachtrij). Zonder netwerk: de verzendfunctie is nagebootst.</p>
+<ul id="uitslag"></ul>
+<script src="../app.js"></script>
+<script>
+const resultaten = [];
+function testGelijk(naam, verwacht, werkelijk) {
+  const ok = JSON.stringify(verwacht) === JSON.stringify(werkelijk);
+  resultaten.push({ naam, ok, tekst: ok ? '' : ' — verwacht ' + JSON.stringify(verwacht) + ', kreeg ' + JSON.stringify(werkelijk) });
+}
+async function test(naam, fn) {
+  try { await fn(); } catch (e) { resultaten.push({ naam, ok: false, tekst: ' — ' + e.name + ': ' + e.message }); }
+}
+// De echte wachtrij in localStorage niet aanraken: bewaren en na afloop terugzetten.
+const bewaard = localStorage.getItem(WACHTRIJ_SLEUTEL);
+const item = (id, extra) => Object.assign({ id, path: 'x', method: 'POST', body: { id: 'r' + id }, headers: null, label: 'L' + id, detail: '', minuut: 1, rijId: 'r' + id, samenvoeg: null, pogingen: 1, fouten: 0, t: 0 }, extra || {});
+const ids = () => liveWachtrij().map(i => i.id);
+
+(async () => {
+  await test('tijdelijke fouten', () => {
+    testGelijk('geen bereik (status 0)', true, wachtrijTijdelijkeFout({ _error: true, status: 0 }));
+    testGelijk('sessie verlopen (401)', true, wachtrijTijdelijkeFout({ _error: true, status: 401 }));
+    testGelijk('serverfout (503)', true, wachtrijTijdelijkeFout({ _error: true, status: 503 }));
+    testGelijk('ongeldige data (400) is geen tijdelijke fout', false, wachtrijTijdelijkeFout({ _error: true, status: 400 }));
+    testGelijk('gelukt is geen fout', false, wachtrijTijdelijkeFout([{ id: 1 }]));
+    testGelijk('wachtrij-antwoord is geen fout', false, wachtrijTijdelijkeFout({ _wachtrij: true }));
+  });
+
+  await test('409 bij POST telt als al opgeslagen', () => {
+    testGelijk('POST 409', true, wachtrijAlOpgeslagen({ method: 'POST' }, { _error: true, status: 409 }));
+    testGelijk('PATCH 409 niet', false, wachtrijAlOpgeslagen({ method: 'PATCH' }, { _error: true, status: 409 }));
+  });
+
+  await test('toevoegen en samenvoegen', () => {
+    let l = wachtrijToevoegen([], item(1));
+    l = wachtrijToevoegen(l, item(2, { samenvoeg: 'notities_w1', body: { v: 'oud' } }));
+    l = wachtrijToevoegen(l, item(3));
+    l = wachtrijToevoegen(l, item(4, { samenvoeg: 'notities_w1', body: { v: 'nieuw' }, pogingen: 0 }));
+    testGelijk('volgorde blijft, nieuwere notities vervangen de oude op dezelfde plek', [1, 4, 3], l.map(i => i.id));
+    testGelijk('vervangen item heeft de nieuwe inhoud', 'nieuw', l[1].body.v);
+    testGelijk('aantal pogingen gaat niet terug', 1, l[1].pogingen);
+  });
+
+  await test('alles in volgorde versturen', async () => {
+    bewaarLiveWachtrij([item(1), item(2), item(3)]);
+    const gestuurd = [];
+    const n = await verwerkLiveWachtrij(async (p, m, b) => { gestuurd.push(b.id); return [b]; });
+    testGelijk('verstuurd in volgorde', ['r1', 'r2', 'r3'], gestuurd);
+    testGelijk('aantal', 3, n);
+    testGelijk('wachtrij leeg', [], ids());
+  });
+
+  await test('geen bereik: stopt bij de eerste, rest blijft staan', async () => {
+    bewaarLiveWachtrij([item(1), item(2)]);
+    let aanroepen = 0;
+    const n = await verwerkLiveWachtrij(async () => { aanroepen++; return { _error: true, status: 0, message: 'Failed to fetch' }; });
+    testGelijk('maar één poging gedaan', 1, aanroepen);
+    testGelijk('niets verstuurd', 0, n);
+    testGelijk('beide wachten nog', [1, 2], ids());
+    testGelijk('poging geteld', 2, liveWachtrij()[0].pogingen);
+    testGelijk('geen fout geteld bij geen bereik', 0, liveWachtrij()[0].fouten);
+  });
+
+  await test('bereik terug halverwege', async () => {
+    bewaarLiveWachtrij([item(1), item(2), item(3)]);
+    let k = 0;
+    await verwerkLiveWachtrij(async () => (++k === 2 ? { _error: true, status: 0 } : [{}]));
+    testGelijk('eerste weg, tweede en derde wachten', [2, 3], ids());
+  });
+
+  await test('POST die al aankwam (409) wordt niet opnieuw bewaard', async () => {
+    bewaarLiveWachtrij([item(1), item(2)]);
+    await verwerkLiveWachtrij(async (p, m, b) => (b.id === 'r1' ? { _error: true, status: 409, message: 'duplicate key' } : [b]));
+    testGelijk('wachtrij leeg', [], ids());
+  });
+
+  await test('echte fout: na ' + WACHTRIJ_MAX_FOUTEN + ' pogingen opgegeven, rest gaat door', async () => {
+    bewaarLiveWachtrij([item(1), item(2)]);
+    const fout = async (p, m, b) => (b.id === 'r1' ? { _error: true, status: 400, message: 'ongeldig' } : [b]);
+    for (let i = 1; i < WACHTRIJ_MAX_FOUTEN; i++) await verwerkLiveWachtrij(fout);
+    testGelijk('na ' + (WACHTRIJ_MAX_FOUTEN - 1) + ' keer staat hij er nog (en blokkeert de rest)', [1, 2], ids());
+    await verwerkLiveWachtrij(fout);
+    testGelijk('daarna opgegeven en de volgende verstuurd', [], ids());
+  });
+
+  await test('nieuw item tijdens versturen gaat niet verloren', async () => {
+    bewaarLiveWachtrij([item(1)]);
+    await verwerkLiveWachtrij(async (p, m, b) => {
+      if (b.id === 'r1') bewaarLiveWachtrij(wachtrijToevoegen(liveWachtrij(), item(9)));
+      return b.id === 'r9' ? { _error: true, status: 0 } : [b];
+    });
+    testGelijk('item 9 wacht nog', [9], ids());
+  });
+
+  await test('samengevoegd tijdens versturen: nieuwste inhoud blijft staan', async () => {
+    bewaarLiveWachtrij([item(1, { samenvoeg: 'n' })]);
+    await verwerkLiveWachtrij(async (p, m, b) => {
+      if (b.id === 'r1') { bewaarLiveWachtrij(wachtrijToevoegen(liveWachtrij(), item(2, { samenvoeg: 'n' }))); return [b]; }
+      return { _error: true, status: 0 };
+    });
+    testGelijk('nieuwere notities wachten nog', [2], ids());
+  });
+
+  await test('liveWachtrijBevat', () => {
+    bewaarLiveWachtrij([item(5)]);
+    testGelijk('bekend id', true, liveWachtrijBevat('r5'));
+    testGelijk('onbekend id', false, liveWachtrijBevat('r6'));
+    testGelijk('leeg id', false, liveWachtrijBevat(undefined));
+  });
+
+  if (bewaard === null) localStorage.removeItem(WACHTRIJ_SLEUTEL); else localStorage.setItem(WACHTRIJ_SLEUTEL, bewaard);
+
+  const ul = document.getElementById('uitslag');
+  resultaten.forEach(r => {
+    const li = document.createElement('li');
+    li.textContent = (r.ok ? '✅ ' : '❌ ') + r.naam + r.tekst;
+    ul.appendChild(li);
+    console.log(li.textContent);
+  });
+  const fout = resultaten.filter(r => !r.ok).length;
+  document.title = (fout ? '❌ ' + fout + ' fout' : '✅ alles groen') + ' — live-wachtrij';
+})();
+</script>
+</body>
+</html>

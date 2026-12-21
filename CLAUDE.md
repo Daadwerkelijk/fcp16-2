@@ -121,6 +121,17 @@ gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
 - `live.html` heeft een eigen `esc()`: alle tekst uit de database gaat daar
   doorheen.
 
+## Live bij slecht bereik (2026-12-21)
+
+- Alles wat Live naar Supabase schrijft gaat via `sbLive()` (app.js). Mislukt het
+  door het netwerk, dan komt het in `localStorage.fcp_live_wachtrij` en gaat het
+  later alsnog, in volgorde: bij `online`, elke 20 s en bij het openen van de app.
+  Nieuwe Live-schrijfacties ook via `sbLive()`, met een id die de app zelf maakt
+  (een herhaalde POST geeft dan 409 = al opgeslagen).
+- Live-notities: één upsert (`on_conflict=note_key`), niet meer DELETE + POST.
+- Label onder de klok alleen als er iets wacht; "Einde wedstrijd" vraagt dan eerst
+  bevestiging (mockup goedgekeurd 2026-12-21, daarna weggehaald volgens BACKLOG.md).
+
 ## RLS-policies (2026-12-21)
 
 Policies roepen `(select public.is_actief_trainer())` aan, niet de kale

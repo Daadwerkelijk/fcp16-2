@@ -35,6 +35,10 @@
 .fo-slot.dragging{cursor:grabbing;z-index:50}
 .fo-slot.dragging .ppill{box-shadow:0 4px 14px rgba(0,0,0,.45)}
 .bg-fill{height:100%}
+/* Live-wachtrij bij slecht bereik (sbLive in app.js) */
+.lt-wachtrij-knop{border:none;cursor:pointer;font-family:var(--font)}
+.lt-wacht{font-size:11.5px;font-weight:700;color:var(--ink3);margin-top:3px}
+.lt-wachtrij-lijst .row{min-height:52px;cursor:default}
 /* Shell (paginabreedte, tabbalk↔zijbalk, sheet-vorm per breedte/hoogte) komt nu
    uit responsive-layer.css (4 grenzen i.p.v. dit ene 860px-punt) — zie die file
    voor de onderbouwing. .pitch-wrap komt ook daaruit (aspect-ratio i.p.v. een
@@ -201,7 +205,10 @@
 <div class="screen" id="screen-live-trainer">
   <div class="appbar">
     <button class="btn btn--ghost btn--icon" aria-label="Sluiten" onclick="closeLiveTrainer()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
-    <div style="display:flex;align-items:center;gap:6px"><span class="livedot" id="lt-dot" style="display:none"></span><span style="font-size:13px;font-weight:700;color:var(--ink3)" id="lt-status">Nog niet gestart</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+      <div style="display:flex;align-items:center;gap:6px"><span class="livedot" id="lt-dot" style="display:none"></span><span style="font-size:13px;font-weight:700;color:var(--ink3)" id="lt-status">Nog niet gestart</span></div>
+      <button class="tag tag--neutral lt-wachtrij-knop" id="lt-wachtrij" hidden onclick="openWachtrijSheet()"></button>
+    </div>
     <div style="display:flex;gap:4px">
       <button class="btn btn--ghost btn--icon" onclick="toonScherm('live-publiek')" aria-label="Voorbeeld publieke weergave" title="Voorbeeld van wat ouders zien"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <a class="btn btn--ghost btn--icon" href="live.html" target="_blank" aria-label="Echte publieke pagina"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20M3 12h18M3 12a9 9 0 0 1 18 0M3 12a9 9 0 0 0 18 0" transform="scale(.9) translate(1.3 1.3)"/><circle cx="12" cy="12" r="9.5"/></svg></a>
@@ -290,6 +297,27 @@
       <button class="btn btn--primary" onclick="voegWisselRedenToe()">Toevoegen</button>
     </div>
     <button class="btn btn--ghost btn--block" style="margin-top:14px" onclick="closeWisselRedenSheet()">Sluiten</button>
+  </div></div>
+</div>
+
+<!-- ═══ SHEET: Live-wachtrij (nog niet verstuurd bij slecht bereik) ═══ -->
+<div class="sheet-overlay verborgen" id="sheet-wachtrij" onclick="if(event.target===this)closeWachtrijSheet()">
+  <div class="sheet-wrap"><div class="sheet" role="dialog" aria-labelledby="wr-titel" style="max-height:85vh;overflow-y:auto">
+    <div class="sheet-grip"></div>
+    <div class="sheet-title" id="wr-titel">Nog niet verstuurd</div>
+    <div class="sheet-sub" id="wr-sub"></div>
+    <div class="card card--flat lt-wachtrij-lijst" style="padding:0;overflow:hidden" id="wr-lijst"></div>
+    <button class="btn btn--primary btn--block" style="margin-top:14px" onclick="wachtrijNuProberen()">Nu opnieuw proberen</button>
+    <button class="btn btn--ghost btn--block" style="margin-top:6px" onclick="closeWachtrijSheet()">Sluiten</button>
+  </div></div>
+</div>
+<div class="sheet-overlay verborgen" id="sheet-einde-wacht" onclick="if(event.target===this)closeEindeWachtSheet()">
+  <div class="sheet-wrap"><div class="sheet" role="dialog" aria-labelledby="ew-titel">
+    <div class="sheet-grip"></div>
+    <div class="sheet-title" id="ew-titel">Wedstrijd beëindigen?</div>
+    <div class="sheet-sub" id="ew-sub"></div>
+    <button class="btn btn--danger btn--block" onclick="closeEindeWachtSheet();ltEinde(true)">Toch beëindigen</button>
+    <button class="btn btn--ghost btn--block" style="margin-top:6px" onclick="closeEindeWachtSheet()">Annuleren</button>
   </div></div>
 </div>
 
@@ -4061,7 +4089,7 @@ async function ltStartHelft(helft) {
     localStorage.setItem('fcp_wed', JSON.stringify(lijst));
     await legWedFormatieVast(liveState.wedstrijdId, liveState.formatieId);
     if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-      const res = await updateWedstrijd(liveState.wedstrijdId, { wed_lineup: JSON.stringify(liveState.lineup) });
+      const res = await updateWedstrijdLive(liveState.wedstrijdId, { wed_lineup: JSON.stringify(liveState.lineup) }, 'Basisopstelling vastleggen');
       if (res && res._error) showToast('⚠️ Opstelling niet gesynchroniseerd: ' + (res.message || res.status));
       // wed_lineup hierboven is en blijft de vaste aftrap-opstelling (wordt na
       // dit moment nooit meer overschreven, ook niet door een wissel of
@@ -4111,8 +4139,10 @@ async function ltZetRust() {
     await pushLiveUpdate(liveState.wedstrijdId, 'rust', '', liveState.scoreEigen, liveState.scoreTegen, liveState.minsPerHelft);
   }
 }
-async function ltEinde() {
+// bevestigd: true vanuit de waarschuwing "nog niet verstuurd" (sheet-einde-wacht).
+async function ltEinde(bevestigd) {
   if (!liveActief()) return;
+  if (!bevestigd && liveWachtrijAantal() > 0) { openEindeWachtSheet(); return; }
   liveState.status = 'ft';
   ltStopTick();
   // Wedstrijd ook echt als gespeeld markeren met de eindstand — anders blijft
@@ -4124,7 +4154,7 @@ async function ltEinde() {
   if (typeof supabaseReady !== 'undefined' && supabaseReady) {
     const eindMinuut = liveState.minsPerHelft * 2;
     if (w) {
-      const res = await updateWedstrijd(w.id, { gespeeld: true, score_eigen: w.score_eigen, score_tegen: w.score_tegen });
+      const res = await updateWedstrijdLive(w.id, { gespeeld: true, score_eigen: w.score_eigen, score_tegen: w.score_tegen }, 'Eindstand opslaan');
       if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
     }
     await setLiveStatus(liveState.wedstrijdId, 'ft', null, eindMinuut, liveState.scoreEigen, liveState.scoreTegen);
@@ -4290,14 +4320,15 @@ async function ltAfrondenKaart(type) {
 // refresh of het opnieuw openen van Live op hetzelfde/een ander apparaat
 // veegde ze weg. Bewaard via session_notes (privé, trainer-only tabel, niet
 // de publieke live_updates — anders zou een niet-gedeelde notitie over een
-// speler zichtbaar worden op de publieke live.html). Zelfde
-// DELETE+POST-patroon als saveFormatie() in app.js; session_notes heeft geen
-// inkomende FK dus dat is hier veilig.
+// speler zichtbaar worden op de publieke live.html).
 async function ltSyncNotities() {
   if (typeof supabaseReady === 'undefined' || !supabaseReady || !liveState) return;
   const key = 'live_notities_' + liveState.wedstrijdId;
-  await sbFetch('session_notes?note_key=eq.' + key, 'DELETE');
-  const res = await sbFetch('session_notes', 'POST', { note_key: key, content: JSON.stringify(liveState.notities) });
+  // Upsert in één verzoek (note_key is de primaire sleutel) i.p.v. DELETE + POST:
+  // viel het bereik daartussen weg, dan waren de notities in Supabase weg.
+  // Via de wachtrij; een nieuwere stand vervangt een oudere die nog wacht.
+  const res = await sbLive('session_notes?on_conflict=note_key', 'POST', { note_key: key, content: JSON.stringify(liveState.notities) },
+    { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, label: 'Notities bewaren', samenvoeg: key });
   if (res && res._error) showToast('⚠️ Notitie niet gesynchroniseerd: ' + (res.message || res.status));
 }
 // ─── @tag in notities — zelfde patroon als mockup-speler-tag-chips.html:
@@ -4533,6 +4564,7 @@ async function ltIntrekken(id) {
 const STATUS_LABEL = { gepland:'Nog niet gestart', live_1e:'1e helft', pauze_1e:'1e helft · pauze', rust:'Rust', live_2e:'2e helft', pauze_2e:'2e helft · pauze', ft:'Afgelopen' };
 const LT_LOPEND = ['live_1e','pauze_1e','live_2e','pauze_2e'];
 function renderLiveTrainer() {
+  renderWachtrijStatus();
   const w = wedstrijden().find(x => x.id === liveState.wedstrijdId);
   const sp = spelers();
   document.getElementById('lt-status').textContent = STATUS_LABEL[liveState.status] + (LT_LOPEND.includes(liveState.status) ? ' · ' + liveState.minuut + "'" : '');
@@ -4601,11 +4633,14 @@ function renderLiveTrainer() {
     + '<div id="lt-spraak-status" style="font-size:11.5px;color:var(--ink3);min-height:14px;margin:-6px 0 6px"></div>'
     + '<div id="lt-naam-suggesties" style="display:none;margin:-4px 0 10px"></div>'
     + '<div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn--secondary btn--sm" style="flex:1" onclick="ltVoegNotitieToe(false)">Privé opslaan</button><button class="btn btn--primary btn--sm" style="flex:1" onclick="ltVoegNotitieToe(true)">Delen &amp; opslaan</button></div>'
-    + (liveState.notities.length ? liveState.notities.map(n =>
-        '<div class="note' + (n.gedeeld ? ' note--gedeeld' : '') + '" style="margin-bottom:7px"><div class="note-t">' + n.minuut + "'</div><div class=\"note-tx\">" + esc(ltStripAtTekens(n.tekst)) + (n.gedeeld ? ' <span style="color:var(--accent);font-weight:700">· gedeeld</span>' : '') + '</div>'
+    + (liveState.notities.length ? liveState.notities.map(n => {
+        // Gedeeld, maar de live-update staat nog in de wachtrij (slecht bereik): nog niet bij de ouders.
+        const wacht = n.gedeeld && liveWachtrijBevat(n.liveUpdateId);
+        return '<div class="note' + (n.gedeeld && !wacht ? ' note--gedeeld' : '') + '" style="margin-bottom:7px"><div class="note-t">' + n.minuut + "'</div><div class=\"note-tx\">" + esc(ltStripAtTekens(n.tekst))
+        + (wacht ? '<div class="lt-wacht">⏳ Wacht op bereik, staat veilig op deze telefoon</div>' : (n.gedeeld ? ' <span style="color:var(--accent);font-weight:700">· gedeeld</span>' : '')) + '</div>'
         + (n.spelerIds && n.spelerIds.length ? '<div style="font-size:11.5px;color:var(--ink3);margin-top:2px">Getagd: ' + n.spelerIds.map(pid => { const p = sp.find(x => x.id === pid); return p ? esc(p.naam.split(' ')[0]) : null; }).filter(Boolean).join(', ') + '</div>' : '')
-        + '<button class="note-act" onclick="ltIntrekken(' + n.id + ')" aria-label="Intrekken">✕</button></div>'
-      ).join('') : '<div style="font-size:13px;color:var(--ink3)">Nog geen notities.</div>')
+        + '<button class="note-act" onclick="ltIntrekken(' + n.id + ')" aria-label="Intrekken">✕</button></div>';
+      }).join('') : '<div style="font-size:13px;color:var(--ink3)">Nog geen notities.</div>')
     + '</div>'
     + '</div></div>';
 }
@@ -5075,6 +5110,58 @@ async function tikPositieSwap(posId) {
     await registreerPositieWissel(liveState.wedstrijdId, spelerA, positieA, spelerB, positieB, liveState.minuut);
   }
 }
+
+// ─── Live-wachtrij: label, lijst en waarschuwing (slecht bereik) ───
+// De wachtrij zelf zit in app.js (sbLive). Hier alleen wat de trainer ziet:
+// het label onder de klok (alleen als er iets wacht), de lijst met wat nog
+// klaarstaat en de vraag bij "Einde wedstrijd".
+function renderWachtrijStatus() {
+  const knop = document.getElementById('lt-wachtrij');
+  if (!knop) return;
+  const n = liveWachtrijAantal();
+  knop.hidden = !n;
+  if (n) knop.textContent = (liveWachtrijBezig() ? '↻ Versturen… · ' : '⚠ Geen bereik · ') + n + (n === 1 ? ' wacht' : ' wachten');
+}
+function openWachtrijSheet() { renderWachtrijSheet(); document.getElementById('sheet-wachtrij').classList.remove('verborgen'); }
+function closeWachtrijSheet() { document.getElementById('sheet-wachtrij').classList.add('verborgen'); }
+function renderWachtrijSheet() {
+  const lijst = liveWachtrij();
+  document.getElementById('wr-sub').textContent = lijst.length
+    ? 'Dit staat veilig op deze telefoon en wordt vanzelf verstuurd zodra er weer bereik is, in deze volgorde.'
+    : 'Alles is verstuurd.';
+  document.getElementById('wr-lijst').innerHTML = lijst.map(i =>
+    '<div class="row"><div class="row-lead num" style="font-weight:700;color:var(--ink3)">' + (i.minuut == null ? '' : esc(i.minuut) + "'") + '</div>'
+    + '<div class="row-body"><div class="row-title" style="font-size:14px">' + esc(i.label) + '</div>'
+    + '<div class="row-sub">' + [i.detail ? esc(ltStripAtTekens(i.detail)) : '', i.pogingen ? i.pogingen + (i.pogingen === 1 ? ' poging' : ' pogingen') : 'wacht op de vorige'].filter(Boolean).join(' · ') + '</div></div></div>'
+  ).join('');
+}
+async function wachtrijNuProberen() {
+  const voor = liveWachtrijAantal();
+  await verstuurLiveWachtrij();
+  if (liveWachtrijAantal() && liveWachtrijAantal() >= voor) showToast('Nog steeds geen bereik. We blijven het proberen.');
+  if (!liveWachtrijAantal()) closeWachtrijSheet();
+}
+function openEindeWachtSheet() {
+  const n = liveWachtrijAantal();
+  document.getElementById('ew-sub').textContent = n + (n === 1 ? ' actie is' : ' acties zijn')
+    + ' nog niet verstuurd. Die blijven op deze telefoon bewaard en gaan alsnog mee zodra er bereik is. Open de app daarna nog even, dan wordt het afgerond.';
+  document.getElementById('sheet-einde-wacht').classList.remove('verborgen');
+}
+function closeEindeWachtSheet() { document.getElementById('sheet-einde-wacht').classList.add('verborgen'); }
+// Bij elke wijziging in de wachtrij: label bijwerken, lijst verversen als die open
+// staat, en de notities opnieuw tekenen (⏳ → gedeeld). Niet opnieuw tekenen
+// terwijl de trainer in het notitieveld typt: dat zou de invoer wissen.
+window.addEventListener('livewachtrij', () => {
+  renderWachtrijStatus();
+  const sheet = document.getElementById('sheet-wachtrij');
+  if (sheet && !sheet.classList.contains('verborgen')) renderWachtrijSheet();
+  const scherm = document.getElementById('screen-live-trainer');
+  const invoer = document.getElementById('lt-notitie-input');
+  if (scherm && scherm.classList.contains('actief') && liveState && liveState.wedstrijdId
+      && !(invoer && (document.activeElement === invoer || invoer.value))) {
+    renderLiveTrainer();
+  }
+});
 
 // ─── Live — publiek (voorbeeldweergave van de meest recent geopende live-wedstrijd) ───
 function renderLivePubliek() {

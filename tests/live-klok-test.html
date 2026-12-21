@@ -25,9 +25,9 @@ function test(naam, fn) {
 // Exacte kopie van live_minuut() in live.html — de publieke pagina laadt app.js
 // bewust niet, dus hier controleren dat wat de trainer pusht daar goed uitkomt.
 function publiekeMinuut(w, nu) {
-  if (!w.helft_start) return w.minuut_offset || 0;
+  if (!w.helft_start) return Number(w.minuut_offset) || 0;
   const verstreken = Math.floor((nu - new Date(w.helft_start).getTime()) / 60000);
-  return (w.minuut_offset||0) + Math.max(0, verstreken);
+  return (Number(w.minuut_offset) || 0) + Math.max(0, verstreken);
 }
 
 // Bug 2026-10-03: 2e helft 23 min bezig gaf publiek 103' i.p.v. 63'.

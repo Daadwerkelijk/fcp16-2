@@ -101,11 +101,32 @@ Openstaande wensen en genomen besluiten staan in `BACKLOG.md`; mockups in
 
 ## Deploy
 
-De app wordt gehost op **GitHub Pages** en gedeployed via **GitHub Actions**:
-elke push naar de `main`-branch triggert automatisch een nieuwe deploy
-(ingebouwd in Pages; er staat geen workflowbestand in de repo).
-Er is geen los uploadproces (niet via Netlify of drag-and-drop) — `git push`
-naar `main` is voldoende.
+De app wordt gehost op **GitHub Pages** en gedeployed via **GitHub Actions**
+(`.github/workflows/test-en-deploy.yml`, sinds 2026-12-21): elke push naar
+`main` en elke pull request draait eerst `.claude/check.sh` (CACHE-versie,
+syntax, alle testpagina's in `tests/`, in Europe/Amsterdam-tijd). Alleen als
+dat slaagt, gaat een push naar `main` online. Vereist in de repo-instellingen:
+Pages → Source = "GitHub Actions". Verborgen mappen (`.claude/`, `.github/`)
+gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
+`main` is voldoende.
+
+## Meldingen en nieuwe versies (2026-12-21)
+
+- `showToast()` (app.js) toont meldingen in `#toast` (`.app-toast` in
+  ui-v2.css). Dat element ontbrak in Interface V2, waardoor o.a. "opslaan
+  mislukt" nooit zichtbaar was.
+- Na een nieuwe `sw.js`-versie toont de app "Er is een nieuwe versie" met een
+  knop Vernieuwen (`toonUpdateMelding`), nooit automatisch herladen (Live!).
+  De app kijkt opnieuw naar `sw.js` zodra hij weer in beeld komt.
+- `live.html` heeft een eigen `esc()`: alle tekst uit de database gaat daar
+  doorheen.
+
+## RLS-policies (2026-12-21)
+
+Policies roepen `(select public.is_actief_trainer())` aan, niet de kale
+functie: zo draait de check één keer per query in plaats van per rij
+(aanwezigheid: 14 ms → 1 ms). Doe dat ook bij nieuwe policies, net als
+`(select auth.uid())`. `is_actief_trainer` heeft `search_path = ''`.
 
 ## Werkwijze-afspraken
 

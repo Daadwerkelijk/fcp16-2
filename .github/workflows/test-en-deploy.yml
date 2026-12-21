@@ -1,0 +1,65 @@
+# Bij elke push naar main en bij elke pull request: syntax + alle testpagina's in
+# tests/ (via .claude/check.sh, in headless Chrome). Alleen als dat slaagt, komt
+# een push naar main online op GitHub Pages.
+#
+# Vereist eenmalig: Settings → Pages → Build and deployment → Source:
+# "GitHub Actions" (in plaats van "Deploy from a branch").
+name: Test en deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # Enkele tests rekenen met de Nederlandse dag (bv. net na middernacht).
+      TZ: Europe/Amsterdam
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Chrome-sandbox toestaan (Ubuntu 24.04 blokkeert die standaard)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Syntax, CACHE-versie en testpagina's
+        env:
+          # Waartegen de CACHE-versie wordt vergeleken: de basis van de PR, of de
+          # vorige stand van main. Bij een eerste push (geen vorige stand) de vorige commit.
+          CHECK_BASIS: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
+        run: |
+          if [ -z "$CHECK_BASIS" ]; then CHECK_BASIS="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"; fi
+          export CHECK_BASIS
+          bash .claude/check.sh
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Site samenstellen (zonder verborgen mappen, net als voorheen)
+        run: |
+          mkdir _site
+          rsync -a --exclude='.*' --exclude='_site' ./ _site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

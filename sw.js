@@ -1,4 +1,4 @@
-const CACHE = 'fcp162-v235';
+const CACHE = 'fcp162-v236';
 // Andere apps van de gebruiker draaien op hetzelfde domein (daadwerkelijk.github.io)
 // en delen de cache-opslag: alleen caches met dit voorvoegsel zijn van fcp16-2.
 const VOORVOEGSEL = 'fcp162-';
@@ -18,7 +18,9 @@ const ASSETS = [
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS).catch(() => {}))
+    // cache: 'reload' slaat de HTTP-cache van de browser over (GitHub Pages geeft
+    // max-age=600), anders kan een nieuwe versie oude bestanden in zijn cache krijgen.
+    caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))).catch(() => {}))
   );
   self.skipWaiting();
 });

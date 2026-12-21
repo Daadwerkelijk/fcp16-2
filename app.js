@@ -1499,7 +1499,25 @@ function showToast(msg, duurMs = 2200) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(t._hideTimer);
-  t._hideTimer = setTimeout(() => t.classList.remove('show'), duurMs);
+  t._hideTimer = setTimeout(() => {
+    t.classList.remove('show');
+    // Een openstaande "nieuwe versie"-melding mag niet door een gewone melding verdwijnen.
+    if (t._updateMelding) setTimeout(toonUpdateMelding, 300);
+  }, duurMs);
+}
+
+// Blijvende melding met knop zodra een nieuwe versie van de app klaarstaat (zie de
+// service-worker-registratie onderaan). Bewust geen automatisch herladen: dat zou
+// bijvoorbeeld een lopende Live-wedstrijd of een half ingevuld formulier onderbreken.
+function toonUpdateMelding() {
+  const t = document.getElementById('toast');
+  if (!t || !t.classList.contains('app-toast')) return; // alleen in de trainersapp
+  clearTimeout(t._hideTimer);
+  t._updateMelding = true;
+  t.innerHTML = '<span>Er is een nieuwe versie van de app.</span>'
+    + '<button type="button" class="btn btn--primary btn--sm">Vernieuwen</button>';
+  t.querySelector('button').onclick = () => location.reload();
+  t.classList.add('show');
 }
 
 function formatDatumShort(iso) {
@@ -1656,8 +1674,22 @@ if (typeof screen !== 'undefined' && screen.orientation) {
 // Service worker registreren vanaf elke pagina (niet alleen Start), zodat de PWA ook goed werkt
 // als iemand voor het eerst op een andere pagina binnenkomt (bv. via een bookmark of gedeelde link).
 if ('serviceWorker' in navigator) {
+  // Had deze pagina al een service worker? Dan betekent een wissel van controller dat er
+  // een nieuwe versie is geactiveerd (sw.js doet skipWaiting + clients.claim). Bij de
+  // allereerste installatie is er geen oude versie, dus dan geen melding.
+  const hadAlServiceWorker = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadAlServiceWorker) toonUpdateMelding();
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/fcp16-2/sw.js')
+      .then(reg => {
+        // Een PWA blijft op een telefoon vaak dagen open staan; de browser kijkt dan
+        // zelden naar een nieuwe sw.js. Daarom opnieuw kijken als de app weer in beeld komt.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      })
       .catch(e => console.log('SW registratie mislukt:', e));
   });
 }

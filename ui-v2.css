@@ -136,6 +136,11 @@
 .appbar-h1{font-size:26px;font-weight:700;letter-spacing:-.03em}
 .appbar-sub{font-size:13px;color:var(--ink3);margin-top:-1px}
 .tabbar{position:fixed;left:0;right:0;bottom:0;height:72px;display:flex;background:var(--surface);box-shadow:inset 0 1px 0 var(--line);z-index:15}
+/* Melding onderin (showToast/toonUpdateMelding in app.js). Boven de tabbar en boven sheets. */
+.app-toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translate(-50%,12px);width:max-content;max-width:min(92vw,440px);display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--bg);padding:10px 14px 10px 16px;border-radius:var(--r-ctl);font:600 13.5px/1.35 var(--font);box-shadow:var(--sh2);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:60}
+.app-toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.app-toast .btn{flex-shrink:0}
+@media (prefers-reduced-motion:reduce){.app-toast{transition:none}}
 .tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:none;background:none;color:var(--ink3);font:600 11px/1 var(--tab);cursor:pointer;text-decoration:none}
 .tab svg{width:23px;height:23px}
 .tab[aria-current="page"]{color:var(--accent)}

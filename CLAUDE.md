@@ -120,6 +120,8 @@ gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
   De app kijkt opnieuw naar `sw.js` zodra hij weer in beeld komt.
 - `live.html` heeft een eigen `esc()`: alle tekst uit de database gaat daar
   doorheen.
+- Het lettertype (Google Fonts) bewaart `sw.js` in een eigen cache
+  `fcp162-fonts`, die bij een nieuwe versie blijft staan: zo werkt het ook offline.
 
 ## Live bij slecht bereik (2026-12-21)
 
@@ -161,6 +163,9 @@ Policies roepen `(select public.is_actief_trainer())` aan, niet de kale
 functie: zo draait de check één keer per query in plaats van per rij
 (aanwezigheid: 14 ms → 1 ms). Doe dat ook bij nieuwe policies, net als
 `(select auth.uid())`. `is_actief_trainer` heeft `search_path = ''`.
+
+Elke foreign key heeft een eigen index (sinds 2026-12-21, migratie
+`indexen_op_foreign_keys`). Nieuwe FK? Maak er meteen een index bij.
 
 ## Werkwijze-afspraken
 

@@ -1,7 +1,10 @@
-const CACHE = 'fcp162-v239';
+const CACHE = 'fcp162-v240';
 // Andere apps van de gebruiker draaien op hetzelfde domein (daadwerkelijk.github.io)
 // en delen de cache-opslag: alleen caches met dit voorvoegsel zijn van fcp16-2.
 const VOORVOEGSEL = 'fcp162-';
+// Lettertype (Google Fonts) apart bewaren, los van het versienummer: zo blijft het
+// ook offline en na een update beschikbaar. Eigen voorvoegsel, dus van fcp16-2.
+const FONT_CACHE = 'fcp162-fonts';
 const ASSETS = [
   '/fcp16-2/',
   '/fcp16-2/index.html',
@@ -28,7 +31,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k.startsWith(VOORVOEGSEL) && k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith(VOORVOEGSEL) && k !== CACHE && k !== FONT_CACHE).map(k => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -36,7 +39,21 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  // Supabase, Google Fonts en CDN altijd live ophalen
+  // Google Fonts: uit de eigen cache als het er is (ook offline), op de achtergrond
+  // verversen. Zonder dit viel de app zonder bereik terug op een systeemlettertype.
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    e.respondWith(caches.open(FONT_CACHE).then(async c => {
+      const bewaard = await c.match(e.request);
+      const vers = fetch(e.request).then(r => {
+        if (r.ok || r.type === 'opaque') c.put(e.request, r.clone());
+        return r;
+      });
+      if (bewaard) { e.waitUntil(vers.catch(() => {})); return bewaard; }
+      return vers;
+    }));
+    return;
+  }
+  // Supabase en CDN altijd live ophalen
   if (
     url.hostname.includes('supabase.co') ||
     url.hostname.includes('googleapis') ||

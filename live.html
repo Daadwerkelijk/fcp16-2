@@ -295,6 +295,12 @@ async function renderDetail(id) {
   const updates = await sbGet('live_updates?select=*&wedstrijd_id=eq.' + encodeURIComponent(id) + '&order=created_at.desc');
   const [thuis, uit] = teamNamen(w);
   const isLive = w.status === 'live_1e' || w.status === 'live_2e';
+  // Het verloop heeft op tablet/desktop een eigen scrollbalk. Bij elke verversing
+  // (Realtime of de klok) wordt de pagina opnieuw opgebouwd: onthoud waar de lezer
+  // in het verloop was, anders springt het steeds terug naar boven.
+  const oudVerloop = app.querySelector('.pub-verloop');
+  const verloopScroll = oudVerloop && app.dataset.wedstrijd === String(id) ? oudVerloop.scrollTop : 0;
+  app.dataset.wedstrijd = String(id);
 
   app.innerHTML = `
     <div class="appbar pub-appbar" style="display:block">
@@ -324,6 +330,8 @@ async function renderDetail(id) {
       </div>
     </div>
   `;
+  const nieuwVerloop = app.querySelector('.pub-verloop');
+  if (nieuwVerloop && verloopScroll) nieuwVerloop.scrollTop = verloopScroll;
 }
 
 async function render() {

@@ -132,6 +132,16 @@ gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
 - Label onder de klok alleen als er iets wacht; "Einde wedstrijd" vraagt dan eerst
   bevestiging (mockup goedgekeurd 2026-12-21, daarna weggehaald volgens BACKLOG.md).
 
+## live.html: breed scherm en Realtime (2026-12-21)
+
+- Vanaf 760px: wedstrijden in 2 kolommen (vanaf 1100px 3), wedstrijdpagina met de
+  stand over de hele breedte en daaronder opstelling links, verloop rechts. Onder
+  760px is alles zoals het was (mockup `mockups/mockup-live-breed.html`, akkoord).
+- `live_wedstrijden` en `live_updates` staan in de publicatie `supabase_realtime`.
+  live.html opent zelf een Realtime-websocket (zonder supabase-js) en ververst bij
+  elke wijziging. Zonder verbinding: elke 8 s verversen zoals vroeger; met verbinding
+  elke 30 s (voor de klok). Test: Playwright met een nagebootste websocket.
+
 ## Opslaan zonder verwijderen + opnieuw aanmaken (2026-12-21)
 
 - `session_notes` (team_config, spelvorm, formaties, redenen, trainingsnotities):

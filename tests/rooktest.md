@@ -15,6 +15,10 @@ Datum: ____________  Wijziging getest: ____________
 - [ ] **Live pushen** — een wijziging in het Live-scherm van de trainer
       (index.html) komt op de publieke pagina `live.html` binnen, zonder
       handmatig verversen.
+- [ ] **Live zonder bereik** — zet tijdens Live de vliegtuigstand aan, deel
+      een notitie en tel een doelpunt: onder de klok staat "Geen bereik · …
+      wachten". Vliegtuigstand uit: binnen ongeveer 20 s verdwijnt het label,
+      staat er "alsnog verstuurd" en verschijnt alles op `live.html`.
 - [ ] **Speler toevoegen** — nieuwe speler aanmaken via Team → Spelers,
       verschijnt correct in de spelerslijst en in de opstelling.
 - [ ] **Opstelling maken** — een formatie kiezen en spelers plaatsen via

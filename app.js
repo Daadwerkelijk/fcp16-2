@@ -52,7 +52,10 @@ async function huidigeAuthToken() {
   return SB_KEY; // geen (geldige) sessie meer — val terug op anon; het inlogscherm vangt dit verderop af
 }
 
-async function sbFetch(path, method = 'GET', body = null, extraHeaders = null) {
+// timeoutMs (optioneel): breek af als er zo lang geen antwoord komt. Alleen de
+// Live-wachtrij gebruikt dit: op een sportpark met zwak bereik kan een verzoek
+// anders minutenlang blijven hangen. Afgebroken telt als netwerkfout (status 0).
+async function sbFetch(path, method = 'GET', body = null, extraHeaders = null, timeoutMs = 0) {
   if (!SB_URL || !SB_KEY) return null;
   const opts = {
     method,
@@ -71,6 +74,12 @@ async function sbFetch(path, method = 'GET', body = null, extraHeaders = null) {
     }
   };
   if (body) opts.body = JSON.stringify(body);
+  let afbreekTimer = null;
+  if (timeoutMs) {
+    const ctl = new AbortController();
+    opts.signal = ctl.signal;
+    afbreekTimer = setTimeout(() => ctl.abort(), timeoutMs);
+  }
   try {
     const r = await fetch(SB_URL + '/rest/v1/' + path, opts);
     if (!r.ok) {
@@ -89,6 +98,8 @@ async function sbFetch(path, method = 'GET', body = null, extraHeaders = null) {
     return data;
   } catch(e) {
     return { _error: true, status: 0, message: e.message };
+  } finally {
+    if (afbreekTimer) clearTimeout(afbreekTimer);
   }
 }
 
@@ -108,6 +119,160 @@ async function sbWrite(path, method, body, pogingen = 3) {
   }
   showToast('⚠️ Opslaan naar Supabase mislukt na ' + pogingen + ' pogingen: ' + (r.message || ('fout ' + r.status)) + ' — probeer het zo nog eens', 6000);
   return r;
+}
+
+// ─── Live-wachtrij (slecht bereik) ───
+// Alles wat tijdens Live naar Supabase gaat, loopt via sbLive(). Lukt het niet
+// door het netwerk (geen bereik, time-out, sessie nog niet ververst, server-
+// hapering), dan komt het in een wachtrij in localStorage en gaat het later
+// alsnog, in dezelfde volgorde: zodra de telefoon weer verbinding meldt, elke
+// 20 s, en bij het (her)openen van de app. Staat er al iets in de wachtrij, dan
+// sluit een nieuwe actie achteraan aan, zodat de volgorde (bv. score na
+// doelpunt) klopt. Een echte fout (bv. ongeldige data) lost wachten niet op:
+// die wordt na WACHTRIJ_MAX_FOUTEN pogingen opgegeven, met een melding.
+// Toevoegen (POST) gebeurt altijd met een id die de app zelf maakt; kwam een
+// POST wel aan maar ging het antwoord verloren, dan geeft de volgende poging
+// 409 (bestaat al) en telt dat als gelukt.
+const WACHTRIJ_SLEUTEL = 'fcp_live_wachtrij';
+const WACHTRIJ_MAX_FOUTEN = 5;
+const WACHTRIJ_TIMEOUT_MS = 10000;
+const WACHTRIJ_INTERVAL_MS = 20000;
+
+function liveWachtrij() {
+  try { const l = JSON.parse(localStorage.getItem(WACHTRIJ_SLEUTEL) || '[]'); return Array.isArray(l) ? l : []; }
+  catch (e) { return []; }
+}
+function bewaarLiveWachtrij(lijst) {
+  localStorage.setItem(WACHTRIJ_SLEUTEL, JSON.stringify(lijst));
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('livewachtrij'));
+}
+function liveWachtrijAantal() { return liveWachtrij().length; }
+// Staat de rij met dit id (bv. een live_updates-id van een gedeelde notitie) nog in de wachtrij?
+function liveWachtrijBevat(rijId) { return !!rijId && liveWachtrij().some(i => i.rijId === rijId); }
+
+// Pure logica (getest in tests/live-wachtrij-test.html).
+// Tijdelijk = later opnieuw proberen heeft zin.
+function wachtrijTijdelijkeFout(res) {
+  if (!res || !res._error) return false;
+  const s = res.status;
+  return s === 0 || s === 401 || s === 403 || s === 408 || s === 429 || s >= 500;
+}
+// Een POST met een al bestaand id: de vorige poging kwam dus wél aan.
+function wachtrijAlOpgeslagen(item, res) {
+  return item.method === 'POST' && !!res && !!res._error && res.status === 409;
+}
+// Nieuw item achteraan; met dezelfde samenvoeg-sleutel (bv. de volledige
+// notitielijst van één wedstrijd) vervangt het de oudere, die niets meer toevoegt.
+function wachtrijToevoegen(lijst, item) {
+  if (item.samenvoeg) {
+    const i = lijst.findIndex(x => x.samenvoeg === item.samenvoeg);
+    if (i >= 0) { const nieuw = lijst.slice(); nieuw[i] = { ...item, pogingen: Math.max(item.pogingen, lijst[i].pogingen) }; return nieuw; }
+  }
+  return lijst.concat([item]);
+}
+
+// Lukt het verversen van de sessie niet (geen bereik), dan valt huidigeAuthToken()
+// terug op de anon-sleutel; RLS filtert dan alles weg en dat lijkt een echte fout.
+// Daarom eerst kijken of er een sessie is: zo niet, dan is het tijdelijk.
+async function sbFetchLive(path, method, body, headers) {
+  if (AUTH_REFRESH_TOKEN && (await huidigeAuthToken()) === SB_KEY) {
+    return { _error: true, status: 401, message: 'Sessie nog niet ververst' };
+  }
+  return sbFetch(path, method, body, headers, WACHTRIJ_TIMEOUT_MS);
+}
+
+let wachtrijTimer = null;
+let wachtrijBezig = null;
+function liveWachtrijBezig() { return !!wachtrijBezig; }
+
+async function sbLive(path, method, body, opties = {}) {
+  const item = {
+    id: genId(), path, method, body: body == null ? null : body, headers: opties.headers || null,
+    label: opties.label || 'Opslaan', detail: opties.detail || '',
+    minuut: opties.minuut == null ? null : opties.minuut,
+    rijId: opties.rijId || (body && body.id) || null, samenvoeg: opties.samenvoeg || null,
+    pogingen: 0, fouten: 0, t: Date.now(),
+  };
+  if (!liveWachtrijAantal()) {
+    item.pogingen = 1;
+    const res = await sbFetchLive(path, method, body, item.headers);
+    if (res && res._error && !wachtrijTijdelijkeFout(res)) {
+      // Een fout die wachten niet oplost (bv. ongeldige data): meteen melden, zoals sbWrite deed.
+      showToast('⚠️ Niet opgeslagen: ' + item.label + ' (' + (res.message || ('fout ' + res.status)) + ')', 6000);
+    }
+    if (!wachtrijTijdelijkeFout(res)) return res; // gelukt, of een fout die wachten niet oplost
+  }
+  bewaarLiveWachtrij(wachtrijToevoegen(liveWachtrij(), item));
+  planLiveWachtrij();
+  if (item.pogingen === 0) verstuurLiveWachtrij(); // er stond al iets: meteen alles in volgorde proberen
+  return { _wachtrij: true };
+}
+
+function planLiveWachtrij() {
+  if (wachtrijTimer) return;
+  wachtrijTimer = setInterval(() => {
+    if (!liveWachtrijAantal()) { clearInterval(wachtrijTimer); wachtrijTimer = null; return; }
+    verstuurLiveWachtrij();
+  }, WACHTRIJ_INTERVAL_MS);
+}
+
+function verstuurLiveWachtrij() {
+  if (!wachtrijBezig) {
+    wachtrijBezig = verwerkLiveWachtrij().finally(() => {
+      wachtrijBezig = null;
+      bewaarLiveWachtrij(liveWachtrij()); // status opnieuw tonen ("Versturen…" is klaar)
+    });
+    bewaarLiveWachtrij(liveWachtrij());
+  }
+  return wachtrijBezig;
+}
+
+// Verwerkt de wachtrij van voor naar achter; stopt bij de eerste die (nog) niet lukt.
+// fetcher is te vervangen in de test.
+async function verwerkLiveWachtrij(fetcher) {
+  const stuur = fetcher || sbFetchLive;
+  let verstuurd = 0;
+  for (;;) {
+    const eerste = liveWachtrij()[0];
+    if (!eerste) break;
+    const res = await stuur(eerste.path, eerste.method, eerste.body, eerste.headers);
+    const lijst = liveWachtrij(); // kan intussen gegroeid of samengevoegd zijn
+    const i = lijst.findIndex(x => x.id === eerste.id);
+    const gelukt = !(res && res._error) || wachtrijAlOpgeslagen(eerste, res);
+    if (gelukt) {
+      if (i >= 0) lijst.splice(i, 1);
+      bewaarLiveWachtrij(lijst);
+      verstuurd++;
+      continue;
+    }
+    if (i >= 0) {
+      lijst[i].pogingen++;
+      if (!wachtrijTijdelijkeFout(res) && ++lijst[i].fouten >= WACHTRIJ_MAX_FOUTEN) {
+        lijst.splice(i, 1);
+        bewaarLiveWachtrij(lijst);
+        showToast('⚠️ Niet opgeslagen: ' + eerste.label + ' (' + (res.message || ('fout ' + res.status)) + ')', 8000);
+        continue;
+      }
+      bewaarLiveWachtrij(lijst);
+    }
+    break;
+  }
+  if (verstuurd && !liveWachtrijAantal()) {
+    showToast('✓ ' + verstuurd + (verstuurd === 1 ? ' actie' : ' acties') + ' alsnog verstuurd', 3500);
+  }
+  return verstuurd;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { if (liveWachtrijAantal()) verstuurLiveWachtrij(); });
+  window.addEventListener('load', () => {
+    if (!liveWachtrijAantal()) return;
+    planLiveWachtrij();
+    setTimeout(verstuurLiveWachtrij, 2000); // even ruimte voor het opstarten en verversen van de sessie
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && liveWachtrijAantal()) verstuurLiveWachtrij();
+  });
 }
 
 // ─── Datalaag: Principes ───
@@ -262,6 +427,10 @@ async function createWedstrijd(w) {
 async function updateWedstrijd(id, velden) {
   return await sbWrite('wedstrijden?id=eq.' + id, 'PATCH', velden);
 }
+// Variant voor Live (start en einde): via de wachtrij, zodat het bij slecht bereik later alsnog gaat.
+async function updateWedstrijdLive(id, velden, label) {
+  return await sbLive('wedstrijden?id=eq.' + id, 'PATCH', velden, { label: label || 'Wedstrijd bijwerken' });
+}
 async function deleteWedstrijdRemote(id) {
   return await sbWrite('wedstrijden?id=eq.' + id, 'DELETE');
 }
@@ -290,9 +459,9 @@ async function syncActueleLiveOpstelling(wedstrijdId, formatieId, lineup, player
     const speler = players.find(p => p.id === playerId);
     if (speler) opstelling.push({ pos: posId.replace(/_/g, '-'), naam: speler.naam });
   });
-  return await sbFetch('live_wedstrijden?id=eq.' + wedstrijdId, 'PATCH', {
+  return await sbLive('live_wedstrijden?id=eq.' + wedstrijdId, 'PATCH', {
     formatie: formatieId || '', opstelling, lineup_ids: lineup || {},
-  });
+  }, { label: 'Opstelling bijwerken' });
 }
 async function syncLiveWedstrijd(w, players) {
   const opstelling = [];
@@ -348,7 +517,7 @@ async function deleteLiveWedstrijd(id) {
   return await sbFetch('live_wedstrijden?id=eq.' + id, 'DELETE');
 }
 async function pushLiveScore(id, eigen, tegen) {
-  return await sbFetch('live_wedstrijden?id=eq.' + id, 'PATCH', { score_eigen: eigen, score_tegen: tegen });
+  return await sbLive('live_wedstrijden?id=eq.' + id, 'PATCH', { score_eigen: eigen, score_tegen: tegen }, { label: 'Stand ' + eigen + '-' + tegen });
 }
 
 // ─── Spelers in het team op een datum (pure logica, getest in tests/spelers-op-datum-test.html) ───
@@ -478,18 +647,30 @@ async function setLiveStatus(id, status, helftStartNu, minuutOffset, scoreEigen,
   const payload = { status, helft_start: helftStartNu, minuut_offset: minuutOffset };
   if (scoreEigen !== undefined) payload.score_eigen = scoreEigen;
   if (scoreTegen !== undefined) payload.score_tegen = scoreTegen;
-  return await sbFetch('live_wedstrijden?id=eq.' + id, 'PATCH', payload);
+  const STATUS_NAAM = { live_1e: '1e helft loopt', pauze_1e: 'Pauze', rust: 'Rust', live_2e: '2e helft loopt', pauze_2e: 'Pauze', ft: 'Einde wedstrijd', gepland: 'Gepland' };
+  return await sbLive('live_wedstrijden?id=eq.' + id, 'PATCH', payload, { label: 'Status: ' + (STATUS_NAAM[status] || status), minuut: minuutOffset });
+}
+// Naam in de wachtrij-lijst voor een live-update (zelfde emoji-prefix als index.html gebruikt).
+function liveUpdateLabel(type, tekst) {
+  if (type === 'start_1e') return 'Start 1e helft';
+  if (type === 'start_2e') return 'Start 2e helft';
+  if (type === 'rust') return 'Rust';
+  if (type === 'einde') return 'Einde wedstrijd';
+  const t = String(tekst || '');
+  if (t.startsWith('⚽')) return 'Doelpunt';
+  if (t.startsWith('🔄')) return 'Wissel';
+  return 'Gedeelde notitie';
 }
 async function pushLiveUpdate(wedstrijdId, type, tekst, scoreEigen, scoreTegen, minuut) {
   const id = genId();
-  const res = await sbFetch('live_updates', 'POST', {
+  const res = await sbLive('live_updates', 'POST', {
     id, wedstrijd_id: wedstrijdId, type, tekst: tekst || '',
     score_eigen: scoreEigen, score_tegen: scoreTegen, wedstrijd_minuut: minuut,
-  });
+  }, { label: liveUpdateLabel(type, tekst) + ' (publiek)', detail: type === 'update' ? (tekst || '') : '', minuut });
   return (res && res._error) ? null : id;
 }
 async function intrekkenLiveUpdate(id) {
-  return await sbFetch('live_updates?id=eq.' + id, 'DELETE');
+  return await sbLive('live_updates?id=eq.' + id, 'DELETE', null, { label: 'Gedeelde notitie intrekken' });
 }
 async function haalLiveStatus(id) {
   // score_eigen/score_tegen toegevoegd (2026-09-11) — live_wedstrijden is de
@@ -518,10 +699,10 @@ async function haalActieveLiveWedstrijd() {
 // live_wedstrijden (bewust naam-only/publiek — zie syncLiveWedstrijd hierboven).
 async function registreerWissel(wedstrijdId, spelerId, moment, minuut, reden) {
   const id = genId();
-  const res = await sbWrite('wissels', 'POST', {
+  const res = await sbLive('wissels', 'POST', {
     id, wedstrijd_id: wedstrijdId, speler_id: spelerId, moment,
     wedstrijd_minuut: minuut, reden: reden || '',
-  });
+  }, { label: 'Wissel (' + moment + ')', minuut });
   return (res && res._error) ? null : id;
 }
 // ─── Datalaag: Positiewissels (2 spelers die al op het veld staan ruilen
@@ -532,10 +713,10 @@ async function registreerWissel(wedstrijdId, spelerId, moment, minuut, reden) {
 // wissels hierboven. ───
 async function registreerPositieWissel(wedstrijdId, spelerA, positieA, spelerB, positieB, minuut) {
   const id = genId();
-  const res = await sbWrite('positie_wissels', 'POST', {
+  const res = await sbLive('positie_wissels', 'POST', {
     id, wedstrijd_id: wedstrijdId, speler_a: spelerA, positie_a: positieA,
     speler_b: spelerB, positie_b: positieB, wedstrijd_minuut: minuut,
-  });
+  }, { label: 'Posities gewisseld', minuut });
   return (res && res._error) ? null : id;
 }
 // ─── Datalaag: Formatiewissels tijdens Live (ander systeem gekozen of posities
@@ -545,9 +726,9 @@ async function registreerPositieWissel(wedstrijdId, spelerA, positieA, spelerB, 
 // speler toont. Trainer-only, zelfde opzet als positie_wissels. ───
 async function registreerFormatieWissel(wedstrijdId, formatieId, lineup, minuut) {
   const id = genId();
-  const res = await sbWrite('formatie_wissels', 'POST', {
+  const res = await sbLive('formatie_wissels', 'POST', {
     id, wedstrijd_id: wedstrijdId, formatie_id: formatieId, lineup: lineup || {}, wedstrijd_minuut: minuut,
-  });
+  }, { label: 'Formatie gewijzigd', minuut });
   return (res && res._error) ? null : id;
 }
 async function haalAlleFormatieWissels() {
@@ -616,10 +797,10 @@ async function haalAllePositieWissels() {
 // of welke eigen speler een eigen doelpunt (own goal) veroorzaakte bij een
 // doelpunt vóór ons.
 async function registreerDoelpunt(wedstrijdId, kant, helft, minuut, spelerId, assistSpelerId, eigenDoelpunt) {
-  const res = await sbWrite('doelpunten', 'POST', {
+  const res = await sbLive('doelpunten', 'POST', {
     id: genId(), wedstrijd_id: wedstrijdId, kant, helft, wedstrijd_minuut: minuut,
     speler_id: spelerId || null, assist_speler_id: assistSpelerId || null, eigen_doelpunt: !!eigenDoelpunt,
-  });
+  }, { label: kant === 'eigen' ? 'Doelpunt voor' : 'Doelpunt tegen', minuut });
   return (res && res._error) ? null : res;
 }
 async function haalAlleDoelpunten() {
@@ -632,9 +813,9 @@ async function haalAlleDoelpunten() {
 // Inzicht/spelersprofiel), in tegenstelling tot doelpunten waar de scorer
 // ook onbekend/overgeslagen kan zijn.
 async function registreerKaart(wedstrijdId, spelerId, type, helft, minuut) {
-  const res = await sbWrite('kaarten', 'POST', {
+  const res = await sbLive('kaarten', 'POST', {
     id: genId(), wedstrijd_id: wedstrijdId, speler_id: spelerId, type, helft, wedstrijd_minuut: minuut,
-  });
+  }, { label: 'Kaart', minuut });
   return (res && res._error) ? null : res;
 }
 async function haalAlleKaarten() {

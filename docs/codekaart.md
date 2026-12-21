@@ -79,6 +79,8 @@ Zoeken: `grep -n "─── " index.html` (alle kopjes), `grep -n "function naam
 - `─── Posities verslepen tijdens Live`: `openPositiesSlepenSheet`,
   `bevestigPositiesSlepen`
 - `─── Posities wisselen tijdens Live`: `openPositieSwapSheet`, `tikPositieSwap`
+- `─── Live-wachtrij: label, lijst`: `renderWachtrijStatus`, `openWachtrijSheet`,
+  `openEindeWachtSheet` (de wachtrij zelf zit in app.js)
 - `─── Live — publiek`: `renderLivePubliek` (voorbeeld; echt = `live.html`)
 
 ### Inzicht
@@ -101,6 +103,8 @@ Zoeken: `grep -n "─── " index.html` (alle kopjes), `grep -n "function naam
 ### Verbinding en inloggen
 - `─── AUTH`: `sbFetch` (één poging), `sbWrite` (met herhaling; standaard
   voor opslaan, enkele functies gebruiken bewust `sbFetch`: zie opmerking daar)
+- `─── Live-wachtrij`: `sbLive` (alles wat Live schrijft), `verstuurLiveWachtrij`,
+  `verwerkLiveWachtrij`, `liveWachtrijBevat` (test: `tests/live-wachtrij-test.html`)
 - `─── Auth-functies`: `signIn`, `signOut`, `refreshAuthSession`
 - `─── Trainer-profielen`: `nodigTrainerUit`, `trekTrainerIn`,
   `verwerkAuthHashIndienAanwezig` (uitnodigingslink)

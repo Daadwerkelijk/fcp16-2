@@ -10,7 +10,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="ui-v2.css">
 <style>
-body{max-width:480px;margin:0 auto;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+body{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+#app{max-width:480px;margin:0 auto}
 .pub-appbar{padding-top:calc(14px + env(safe-area-inset-top))}
 .pub-list{padding:0 16px}
 .pub-card-left{min-width:0;flex:1}
@@ -24,6 +25,28 @@ body{max-width:480px;margin:0 auto;padding-bottom:calc(24px + env(safe-area-inse
 .pub-status-txt{font-size:12.5px;font-weight:700;letter-spacing:.02em;color:var(--ink3)}
 .empty{padding:40px 16px;text-align:center;color:var(--ink3);font-size:13px}
 .pub-back-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+/* Tablet en desktop (mockup goedgekeurd 2026-12-21). Onder 760px blijft alles zoals het was. */
+@media (min-width:760px){
+  #app{max-width:1080px;padding:0 24px}
+  .pub-list{padding:0}
+  .pub-appbar{padding-left:0;padding-right:0}
+  .pub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+  .pub-grid.pub-grid--live{grid-template-columns:minmax(0,1fr)}
+  .pub-grid--live .row{padding:18px 20px}
+  .pub-grid--live .row-title{font-size:17px}
+  .pub-grid--live .pub-score{font-size:26px}
+  .pub-score-big{font-size:56px;padding:0 20px}
+  .pub-team{font-size:20px}
+  .pub-scorecard{padding:22px 28px}
+  .pub-detail-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start;margin-top:12px}
+  .pub-detail-cols > .card{margin-top:0 !important}
+  .pub-detail-cols > .pub-verloop{order:2;max-height:calc(100vh - 260px);overflow:auto}
+}
+@media (min-width:1100px){
+  .pub-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pub-grid.pub-grid--live{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pub-detail-cols{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+}
 </style>
 </head>
 <body class="v2">
@@ -242,9 +265,9 @@ async function renderOverzicht() {
     const gespeeld  = wedstrijden.filter(w => wedCategorie(w) === 'gespeeld')
       .sort((a,b) => (b.iso_date+b.starttijd).localeCompare(a.iso_date+a.starttijd)); // nieuwste eerst
 
-    if (live.length)      html += `<div class="sec" style="margin-top:4px;color:var(--loss)">🔴 Live</div>` + live.map(kaart).join('');
-    if (toekomst.length)  html += `<div class="sec" style="margin-top:14px">Toekomstige wedstrijden</div>` + toekomst.map(kaart).join('');
-    if (gespeeld.length)  html += `<div class="sec" style="margin-top:14px">Gespeeld</div>` + gespeeld.map(kaart).join('');
+    if (live.length)      html += `<div class="sec" style="margin-top:4px;color:var(--loss)">🔴 Live</div><div class="pub-grid pub-grid--live">` + live.map(kaart).join('') + `</div>`;
+    if (toekomst.length)  html += `<div class="sec" style="margin-top:14px">Toekomstige wedstrijden</div><div class="pub-grid">` + toekomst.map(kaart).join('') + `</div>`;
+    if (gespeeld.length)  html += `<div class="sec" style="margin-top:14px">Gespeeld</div><div class="pub-grid">` + gespeeld.map(kaart).join('') + `</div>`;
   }
   html += `</div>`;
   app.innerHTML = html;
@@ -281,7 +304,7 @@ async function renderDetail(id) {
       </div>
     </div>
     <div class="pub-list">
-      <div class="card">
+      <div class="card pub-scorecard">
         <div class="pub-teams">
           <div class="pub-team">${esc(thuis)}</div>
           <div class="pub-score-big num">${esc(w.score_eigen)}–${esc(w.score_tegen)}</div>
@@ -292,11 +315,13 @@ async function renderDetail(id) {
           <span class="pub-status-txt">${statusTekstDetail(w)}</span>
         </div>
       </div>
-      <div class="card" style="margin-top:10px">
-        <div class="sec">Verloop</div>
-        ${updates.length ? updates.map(renderTijdlijnItem).join('') : `<div style="font-size:13px;color:var(--ink3)">Nog geen updates.</div>`}
+      <div class="pub-detail-cols">
+        <div class="card pub-verloop" style="margin-top:10px">
+          <div class="sec">Verloop</div>
+          ${updates.length ? updates.map(renderTijdlijnItem).join('') : `<div style="font-size:13px;color:var(--ink3)">Nog geen updates.</div>`}
+        </div>
+        ${renderMiniField(w)}
       </div>
-      ${renderMiniField(w)}
     </div>
   `;
 }
@@ -308,8 +333,76 @@ async function render() {
   else await renderOverzicht();
 }
 
-render();
-setInterval(render, 8000); // eenvoudige polling, elke 8 seconden verse data
+// ─── Verversen: Supabase Realtime + terugval op polling (2026-12-21) ───
+// Een wijziging in live_wedstrijden/live_updates komt via de Realtime-websocket
+// direct binnen (beide tabellen staan in de publicatie supabase_realtime en zijn
+// publiek leesbaar). Zonder werkende verbinding ververst de pagina elke 8 s, zoals
+// vroeger; met verbinding elke 30 s (alleen nog voor de klok). Bewust zonder
+// supabase-js: deze publieke pagina laadt geen extra bibliotheken.
+let rtVerbonden = false;
+let laatsteRender = 0;
+let bezig = false, nogEens = false;
+async function ververs() {
+  if (bezig) { nogEens = true; return; }
+  bezig = true;
+  try { await render(); laatsteRender = Date.now(); }
+  finally { bezig = false; if (nogEens) { nogEens = false; ververs(); } }
+}
+let rtTimer = null;
+function verversStraks() { clearTimeout(rtTimer); rtTimer = setTimeout(ververs, 250); }
+
+let rtWacht = 2000;
+function startRealtime() {
+  if (!('WebSocket' in window)) return;
+  let ws;
+  try {
+    ws = new WebSocket(SB_URL.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(SB_KEY) + '&vsn=1.0.0');
+  } catch (e) { return; }
+  let ref = 0, hartslag = null;
+  const stuur = (topic, event, payload) => {
+    if (ws.readyState === 1) ws.send(JSON.stringify({ topic, event, payload, ref: String(++ref), join_ref: topic === 'phoenix' ? undefined : '1' }));
+  };
+  ws.onopen = () => {
+    stuur('realtime:live', 'phx_join', { config: {
+      broadcast: { self: false }, presence: { key: '' },
+      postgres_changes: [
+        { event: '*', schema: 'public', table: 'live_wedstrijden' },
+        { event: '*', schema: 'public', table: 'live_updates' },
+      ],
+    }, access_token: SB_KEY });
+    hartslag = setInterval(() => stuur('phoenix', 'heartbeat', {}), 25000);
+  };
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.topic !== 'realtime:live') return;
+    if (m.event === 'phx_reply' && m.payload && m.payload.status === 'ok' && m.ref === '1') {
+      rtVerbonden = true; rtWacht = 2000;
+      verversStraks(); // bijwerken wat er tijdens het verbinden veranderde
+    } else if (m.event === 'phx_reply' && m.payload && m.payload.status === 'error') {
+      rtVerbonden = false;
+    } else if (m.event === 'system' && m.payload && m.payload.status === 'error') {
+      rtVerbonden = false;
+    } else if (m.event === 'postgres_changes') {
+      verversStraks();
+    } else if (m.event === 'phx_close' || m.event === 'phx_error') {
+      try { ws.close(); } catch (_) {}
+    }
+  };
+  ws.onclose = () => {
+    rtVerbonden = false;
+    clearInterval(hartslag);
+    setTimeout(startRealtime, rtWacht);
+    rtWacht = Math.min(rtWacht * 2, 60000);
+  };
+}
+
+ververs();
+startRealtime();
+setInterval(() => {
+  if (document.hidden) return;
+  if (!rtVerbonden || Date.now() - laatsteRender >= 30000) ververs();
+}, 8000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ververs(); });
 </script>
 </body>
 </html>

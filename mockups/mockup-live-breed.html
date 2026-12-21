@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Mockup — live.html op tablet en desktop</title>
+<link rel="icon" href="../icon192.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../ui-v2.css">
+<style>
+body{max-width:480px;margin:0 auto;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.pub-appbar{padding-top:calc(14px + env(safe-area-inset-top))}
+.pub-list{padding:0 16px}
+.pub-card-left{min-width:0;flex:1}
+.pub-right{text-align:right;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.pub-score{font-size:19px;font-weight:700}
+.pub-teams{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pub-team{flex:1;font-size:15px;font-weight:600;line-height:1.3}
+.pub-team.uit{text-align:right}
+.pub-score-big{font-size:38px;font-weight:700;flex-shrink:0;padding:0 6px}
+.pub-status-row{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:10px}
+.pub-status-txt{font-size:12.5px;font-weight:700;letter-spacing:.02em;color:var(--ink3)}
+.empty{padding:40px 16px;text-align:center;color:var(--ink3);font-size:13px}
+.pub-back-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+
+/* ─── MOCKUP: breder scherm. Mobiel (<760px) blijft precies zoals nu. ─── */
+.mockup-banner{background:var(--accent-soft);color:var(--accent-press);font:600 12px/1.4 var(--font);text-align:center;padding:8px 14px}
+.mockup-ctl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 14px;font:500 12px/1 var(--font);color:var(--ink3);align-items:center}
+body.mockup{max-width:none}
+#app{max-width:480px;margin:0 auto}
+.pub-grid{display:block}
+.pub-detail-cols{display:block}
+@media (min-width:760px){
+  #app{max-width:1080px;padding:0 24px}
+  .pub-list{padding:0}
+  .pub-appbar{padding-left:0;padding-right:0}
+  .pub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+  .pub-grid.pub-grid--live{grid-template-columns:minmax(0,1fr)}
+  .pub-grid--live .row{padding:18px 20px}
+  .pub-grid--live .row-title{font-size:17px}
+  .pub-grid--live .pub-score{font-size:26px}
+  .pub-score-big{font-size:56px;padding:0 20px}
+  .pub-team{font-size:20px}
+  .pub-scorecard{padding:22px 28px}
+  .pub-detail-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start;margin-top:12px}
+  .pub-detail-cols > .card{margin-top:0 !important}
+  .pub-detail-cols > .pub-verloop{order:2}
+  .pub-verloop{max-height:calc(100vh - 260px);overflow:auto}
+}
+@media (min-width:1100px){
+  .pub-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pub-grid.pub-grid--live{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pub-detail-cols{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+}
+</style>
+</head>
+<body class="v2 mockup">
+<div class="mockup-banner">Mockup: voorbeelddata. Maak het venster smal en breed om mobiel, tablet en desktop te zien.</div>
+<div class="mockup-ctl">
+  <button class="chip" id="ctl-thema" onclick="wisselThema()">Thema: licht</button>
+  <button class="chip" onclick="simuleerDoelpunt()">⚽ Doelpunt FCP (komt direct binnen)</button>
+  <span id="ctl-breedte"></span>
+</div>
+<div id="app"></div>
+
+<script>
+// ─── Thema — zelfde licht/donker/systeem-logica als index.html, hier
+// een eigen kleine kopie: dit bestand deelt bewust geen code met de rest van
+// de V2-bundel (zie fieldRoleClass hieronder), en fcp_thema_v2 leeft toch
+// alleen lokaal op het toestel van wie 'm zette — een ouder op een ander
+// toestel heeft die key nooit, dus valt vanzelf terug op systeemvoorkeur. ───
+const THEMA_MEDIA = window.matchMedia('(prefers-color-scheme: dark)');
+function pasThemaToe() {
+  const modus = localStorage.getItem('fcp_thema_v2') || 'systeem';
+  const effectief = modus === 'systeem' ? (THEMA_MEDIA.matches ? 'donker' : 'licht') : modus;
+  document.documentElement.setAttribute('data-thema', effectief);
+}
+THEMA_MEDIA.addEventListener('change', pasThemaToe);
+pasThemaToe();
+
+const SB_URL = 'https://yjlvjteiaszvqtpyhwwn.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlqbHZqdGVpYXN6dnF0cHlod3duIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAzMDY4NDMsImV4cCI6MjA5NTg4Mjg0M30.71xXmtGD9qP5-4p2BkRwtVm95SOn5AaVq21bxVr6Jrc';
+
+// Escape tekst uit de database voordat die in een innerHTML-string komt (zelfde als
+// esc() in index.html, die dit bestand niet laadt). Zonder dit breekt een notitie
+// met een '<' de pagina, en kan HTML/JS uit de database op deze publieke pagina
+// terechtkomen.
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+
+
+// ─── MOCKUP: nepdata in plaats van Supabase ───
+const NU = Date.now();
+const NEP = {
+  live_wedstrijden: [
+    {id:'w1',tegenstander:'VV Voorbeeld JO16-2',thuis_uit:'thuis',datum:'za 20 dec',iso_date:'2026-12-20',starttijd:'11:30',status:'live_2e',score_eigen:2,score_tegen:1,helft_start:new Date(NU-17*60000).toISOString(),minuut_offset:40,formatie:'14231',
+     opstelling:['GK','LB','CB_L','CB_R','RB','DM_L','DM_R','LAM','CAM','RAM','CF'].map((p,i)=>({pos:p,naam:['Abel','Bas','Cas','Daan','Eli','Finn','Guus','Hugo','Ivo','Jop','Kai','Lev'][i]}))},
+    {id:'w2',tegenstander:'SV Testdorp JO16-1',thuis_uit:'uit',datum:'za 10 jan',iso_date:'2027-01-10',starttijd:'09:45',status:'gepland',score_eigen:0,score_tegen:0},
+    {id:'w3',tegenstander:'FC Proefstad JO16-3',thuis_uit:'thuis',datum:'za 17 jan',iso_date:'2027-01-17',starttijd:'12:00',status:'gepland',score_eigen:0,score_tegen:0},
+    {id:'w4',tegenstander:'RKSV Model JO16-2',thuis_uit:'uit',datum:'za 13 dec',iso_date:'2026-12-13',starttijd:'10:15',status:'ft',score_eigen:3,score_tegen:3},
+    {id:'w5',tegenstander:'VV Schets JO16-1',thuis_uit:'thuis',datum:'za 6 dec',iso_date:'2026-12-06',starttijd:'11:00',status:'ft',score_eigen:1,score_tegen:0},
+    {id:'w6',tegenstander:'SC Ontwerp JO16-2',thuis_uit:'uit',datum:'za 29 nov',iso_date:'2026-11-29',starttijd:'13:30',status:'ft',score_eigen:0,score_tegen:2},
+  ],
+  live_updates: [
+    {wedstrijd_id:'w1',type:'start_1e',wedstrijd_minuut:0,created_at:'1'},
+    {wedstrijd_id:'w1',type:'update',tekst:'⚽ 1-0 Jop',score_eigen:1,score_tegen:0,wedstrijd_minuut:12,created_at:'2'},
+    {wedstrijd_id:'w1',type:'update',tekst:'Veel balbezit, tegenstander staat laag',wedstrijd_minuut:25,created_at:'3'},
+    {wedstrijd_id:'w1',type:'update',tekst:'1-1 na een corner',score_eigen:1,score_tegen:1,wedstrijd_minuut:33,created_at:'4'},
+    {wedstrijd_id:'w1',type:'rust',wedstrijd_minuut:40,created_at:'5'},
+    {wedstrijd_id:'w1',type:'start_2e',wedstrijd_minuut:40,created_at:'6'},
+    {wedstrijd_id:'w1',type:'update',tekst:'🔄 Lev erin voor Hugo',wedstrijd_minuut:46,created_at:'7'},
+    {wedstrijd_id:'w1',type:'update',tekst:'⚽ 2-1 Ivo',score_eigen:2,score_tegen:1,wedstrijd_minuut:51,created_at:'8'},
+  ],
+};
+let teller = 9;
+async function sbGet(path) {
+  const tabel = path.split('?')[0];
+  const id = (path.match(/(?:id|wedstrijd_id)=eq\.([^&]+)/) || [])[1];
+  let rijen = (NEP[tabel] || []).slice();
+  if (id && tabel === 'live_wedstrijden') rijen = rijen.filter(r => r.id === decodeURIComponent(id));
+  if (id && tabel === 'live_updates') rijen = rijen.filter(r => r.wedstrijd_id === decodeURIComponent(id)).sort((a,b)=>Number(b.created_at)-Number(a.created_at));
+  return JSON.parse(JSON.stringify(rijen));
+}
+function simuleerDoelpunt() {
+  const w = NEP.live_wedstrijden[0];
+  w.score_eigen++;
+  NEP.live_updates.push({wedstrijd_id:'w1',type:'update',tekst:'⚽ '+w.score_eigen+'-'+w.score_tegen+' Kai',score_eigen:w.score_eigen,score_tegen:w.score_tegen,wedstrijd_minuut:live_minuut(w),created_at:String(teller++)});
+  render(); // straks: Supabase Realtime stuurt dit meteen door, geen 8 seconden wachten
+}
+function wisselThema() {
+  const nu = document.documentElement.getAttribute('data-thema') === 'donker' ? 'licht' : 'donker';
+  document.documentElement.setAttribute('data-thema', nu);
+  document.getElementById('ctl-thema').textContent = 'Thema: ' + nu;
+}
+function toonBreedte() {
+  const b = innerWidth;
+  document.getElementById('ctl-breedte').textContent = b + ' px · ' + (b < 760 ? 'mobiel (zoals nu)' : b < 1100 ? 'tablet' : 'desktop');
+}
+addEventListener('resize', toonBreedte);
+
+// Onderscheid trainer vs. ouder: alleen een apparaat waarop de trainersapp zelf ooit is
+// ingesteld (Instellingen → Supabase-koppeling) heeft deze twee waarden lokaal opgeslagen.
+// Een ouder die enkel het gedeelde linkje opent, heeft dit nooit — dus geen zinloze
+// "naar de app"-knop tonen aan iemand die er toch niets mee kan.
+function heeftTrainerToegang() {
+  return !!(localStorage.getItem('sb_url') && localStorage.getItem('sb_key'));
+}
+
+const FORMATIES = {
+  '4222': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'VM_L',label:'VM-L',x:36,y:53},{id:'VM_R',label:'VM-R',x:64,y:53},{id:'AM_L',label:'AM-L',x:24,y:36},{id:'AM_R',label:'AM-R',x:76,y:36},{id:'ST_L',label:'ST-L',x:14,y:16},{id:'ST_R',label:'ST-R',x:86,y:16}],
+  '14231': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'DM_L',label:'DM-L',x:38,y:57},{id:'DM_R',label:'DM-R',x:62,y:57},{id:'LAM',label:'LAM',x:18,y:38},{id:'CAM',label:'CAM',x:50,y:38},{id:'RAM',label:'RAM',x:82,y:38},{id:'CF',label:'CF',x:50,y:16}],
+  '433a': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'CM_L',label:'CM-L',x:22,y:52},{id:'CM_C',label:'CM-C',x:50,y:60},{id:'CM_R',label:'CM-R',x:78,y:52},{id:'LW',label:'LW',x:14,y:28},{id:'ST',label:'ST',x:50,y:16},{id:'RW',label:'RW',x:86,y:28}],
+  '352': [{id:'GK',label:'GK',x:50,y:88},{id:'CB_L',label:'CB-L',x:26,y:75},{id:'CB_C',label:'CB-C',x:50,y:78},{id:'CB_R',label:'CB-R',x:74,y:75},{id:'LWB',label:'LWB',x:10,y:55},{id:'CM_L',label:'CM-L',x:32,y:55},{id:'CM_C',label:'CM-C',x:50,y:60},{id:'CM_R',label:'CM-R',x:68,y:55},{id:'RWB',label:'RWB',x:90,y:55},{id:'ST_L',label:'ST-L',x:36,y:22},{id:'ST_R',label:'ST-R',x:64,y:22}],
+  '13421': [{id:'GK',label:'GK',x:50,y:88},{id:'CB_L',label:'CB-L',x:26,y:75},{id:'CB_C',label:'CB-C',x:50,y:78},{id:'CB_R',label:'CB-R',x:74,y:75},{id:'LM',label:'LM',x:10,y:57},{id:'CM_L',label:'CM-L',x:36,y:60},{id:'CM_R',label:'CM-R',x:64,y:60},{id:'RM',label:'RM',x:90,y:57},{id:'AM_L',label:'AM-L',x:36,y:38},{id:'AM_R',label:'AM-R',x:64,y:38},{id:'CF',label:'CF',x:50,y:16}],
+  '442v': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'LM',label:'LM',x:14,y:52},{id:'CM_L',label:'CM-L',x:38,y:55},{id:'CM_R',label:'CM-R',x:62,y:55},{id:'RM',label:'RM',x:86,y:52},{id:'ST_L',label:'ST-L',x:36,y:20},{id:'ST_R',label:'ST-R',x:64,y:20}],
+  '442r': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'LM',label:'LM',x:14,y:52},{id:'CM_A',label:'CM-A',x:50,y:40},{id:'CM_V',label:'CM-V',x:50,y:60},{id:'RM',label:'RM',x:86,y:52},{id:'ST_L',label:'ST-L',x:36,y:20},{id:'ST_R',label:'ST-R',x:64,y:20}],
+  '532': [{id:'GK',label:'GK',x:50,y:88},{id:'LWB',label:'LWB',x:8,y:68},{id:'CB_L',label:'CB-L',x:28,y:75},{id:'CB_C',label:'CB-C',x:50,y:78},{id:'CB_R',label:'CB-R',x:72,y:75},{id:'RWB',label:'RWB',x:92,y:68},{id:'CM_L',label:'CM-L',x:28,y:52},{id:'CM_C',label:'CM-C',x:50,y:55},{id:'CM_R',label:'CM-R',x:72,y:52},{id:'ST_L',label:'ST-L',x:36,y:22},{id:'ST_R',label:'ST-R',x:64,y:22}],
+  '433b': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'CM_L',label:'CM-L',x:36,y:55},{id:'CM_C',label:'CM-C',x:50,y:45},{id:'CM_R',label:'CM-R',x:64,y:55},{id:'LW',label:'LW',x:14,y:28},{id:'ST',label:'ST',x:50,y:16},{id:'RW',label:'RW',x:86,y:28}],
+  // ─── Kleinere spelvormen — zelfde data als FORMATIES_BUILTIN in app.js ───
+  'sv4_22':  [{id:'ACHT_L',label:'ACHT-L',x:30,y:65},{id:'ACHT_R',label:'ACHT-R',x:70,y:65},{id:'VOOR_L',label:'VOOR-L',x:30,y:30},{id:'VOOR_R',label:'VOOR-R',x:70,y:30}],
+  'sv6_212': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:30,y:68},{id:'DEF_R',label:'DEF-R',x:70,y:68},{id:'MID',label:'MID',x:50,y:48},{id:'AANV_L',label:'AANV-L',x:32,y:22},{id:'AANV_R',label:'AANV-R',x:68,y:22}],
+  'sv6_131': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF',label:'DEF',x:50,y:68},{id:'MID_L',label:'MID-L',x:25,y:45},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:75,y:45},{id:'AANV',label:'AANV',x:50,y:20}],
+  'sv6_221': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:30,y:68},{id:'DEF_R',label:'DEF-R',x:70,y:68},{id:'MID_L',label:'MID-L',x:30,y:42},{id:'MID_R',label:'MID-R',x:70,y:42},{id:'AANV',label:'AANV',x:50,y:18}],
+  'sv7_321': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:25,y:68},{id:'DEF_C',label:'DEF-C',x:50,y:72},{id:'DEF_R',label:'DEF-R',x:75,y:68},{id:'MID_L',label:'MID-L',x:32,y:44},{id:'MID_R',label:'MID-R',x:68,y:44},{id:'AANV',label:'AANV',x:50,y:18}],
+  'sv7_231': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:32,y:68},{id:'DEF_R',label:'DEF-R',x:68,y:68},{id:'MID_L',label:'MID-L',x:20,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:80,y:46},{id:'AANV',label:'AANV',x:50,y:18}],
+  'sv7_222': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:32,y:68},{id:'DEF_R',label:'DEF-R',x:68,y:68},{id:'MID_L',label:'MID-L',x:30,y:44},{id:'MID_R',label:'MID-R',x:70,y:44},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv8_331': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:70},{id:'DEF_C',label:'DEF-C',x:50,y:74},{id:'DEF_R',label:'DEF-R',x:78,y:70},{id:'MID_L',label:'MID-L',x:22,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:78,y:46},{id:'AANV',label:'AANV',x:50,y:18}],
+  'sv8_232': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:30,y:70},{id:'DEF_R',label:'DEF-R',x:70,y:70},{id:'MID_L',label:'MID-L',x:20,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:80,y:46},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv8_322': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:70},{id:'DEF_C',label:'DEF-C',x:50,y:74},{id:'DEF_R',label:'DEF-R',x:78,y:70},{id:'MID_L',label:'MID-L',x:32,y:44},{id:'MID_R',label:'MID-R',x:68,y:44},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv9_332': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:72},{id:'DEF_C',label:'DEF-C',x:50,y:76},{id:'DEF_R',label:'DEF-R',x:78,y:72},{id:'MID_L',label:'MID-L',x:22,y:48},{id:'MID_C',label:'MID-C',x:50,y:50},{id:'MID_R',label:'MID-R',x:78,y:48},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv9_341': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:72},{id:'DEF_C',label:'DEF-C',x:50,y:76},{id:'DEF_R',label:'DEF-R',x:78,y:72},{id:'MID_L',label:'MID-L',x:15,y:46},{id:'MID_CL',label:'MID-CL',x:40,y:48},{id:'MID_CR',label:'MID-CR',x:60,y:48},{id:'MID_R',label:'MID-R',x:85,y:46},{id:'AANV',label:'AANV',x:50,y:18}],
+  'sv9_233': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:32,y:70},{id:'DEF_R',label:'DEF-R',x:68,y:70},{id:'MID_L',label:'MID-L',x:22,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:78,y:46},{id:'AANV_L',label:'AANV-L',x:25,y:18},{id:'AANV_C',label:'AANV-C',x:50,y:15},{id:'AANV_R',label:'AANV-R',x:75,y:18}],
+};
+
+const FORMATIE_LABELS = {
+  '4222':'4-2-2-2', '14231':'4-2-3-1', '433a':'4-3-3 (punt achter)', '352':'3-5-2 (punt voor)',
+  '13421':'3-4-2-1', '442v':'4-4-2 vlak', '442r':'4-4-2 ruit', '532':'5-3-2', '433b':'4-3-3 (punt voor)',
+  'sv4_22':'2-2', 'sv6_212':'2-1-2', 'sv6_131':'1-3-1', 'sv6_221':'2-2-1',
+  'sv7_321':'3-2-1', 'sv7_231':'2-3-1', 'sv7_222':'2-2-2',
+  'sv8_331':'3-3-1', 'sv8_232':'2-3-2', 'sv8_322':'3-2-2',
+  'sv9_332':'3-3-2', 'sv9_341':'3-4-1', 'sv9_233':'2-3-3',
+};
+
+function statusChip(w) {
+  if (w.status === 'live_1e' || w.status === 'live_2e') {
+    const min = live_minuut(w);
+    const helftTxt = w.status === 'live_1e' ? '1e' : '2e';
+    return `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700"><span class="livedot"></span>${min}' · ${helftTxt}</span>`;
+  }
+  // Pauze (sinds 2026-10-04 gepusht door de trainersapp): klok staat stil, geen livedot.
+  if (w.status === 'pauze_1e' || w.status === 'pauze_2e') {
+    const helftTxt = w.status === 'pauze_1e' ? '1e' : '2e';
+    return `<span style="font-size:11.5px;font-weight:700">${live_minuut(w)}' · ${helftTxt} · pauze</span>`;
+  }
+  if (w.status === 'rust') return `<span class="tag tag--line">RUST</span>`;
+  if (w.status === 'ft')   return `<span class="tag tag--line">FT</span>`;
+  return '';
+}
+
+function live_minuut(w) {
+  if (!w.helft_start) return Number(w.minuut_offset) || 0;
+  const verstreken = Math.floor((Date.now() - new Date(w.helft_start).getTime()) / 60000);
+  return (Number(w.minuut_offset) || 0) + Math.max(0, verstreken);
+}
+
+function statusTekstDetail(w) {
+  if (w.status === 'live_1e') return live_minuut(w) + "' · 1e helft";
+  if (w.status === 'live_2e') return live_minuut(w) + "' · 2e helft";
+  if (w.status === 'pauze_1e') return live_minuut(w) + "' · 1e helft · gepauzeerd";
+  if (w.status === 'pauze_2e') return live_minuut(w) + "' · 2e helft · gepauzeerd";
+  if (w.status === 'rust')    return 'Rust';
+  if (w.status === 'ft')      return 'Afgelopen';
+  return esc(w.datum) + (w.starttijd ? ' · ' + esc(w.starttijd) : '');
+}
+
+function teamNamen(w) {
+  const wij = 'FCP 16-2';
+  return w.thuis_uit === 'uit' ? [w.tegenstander, wij] : [wij, w.tegenstander];
+}
+
+const TYPE_LABEL = {
+  start_1e: 'Wedstrijd gestart',
+  rust: 'Rust',
+  start_2e: '2e helft gestart',
+  einde: 'Einde wedstrijd',
+};
+
+function renderTijdlijnItem(u) {
+  const tekst = u.type === 'update' ? (u.tekst || 'Update') : (TYPE_LABEL[u.type] || u.tekst || u.type);
+  const toonStand = u.type === 'update' && u.score_eigen !== null && u.score_eigen !== undefined;
+  const standTxt = toonStand ? ` (${u.score_eigen}-${u.score_tegen})` : '';
+  const minTxt = u.wedstrijd_minuut !== null && u.wedstrijd_minuut !== undefined ? u.wedstrijd_minuut + "'" : '';
+  // Doelpunten/wissels er oranje uit laten springen tussen gewone gedeelde
+  // notities — herkend aan de vaste emoji-prefix die index.html er zelf op
+  // zet, dezelfde .note--gedeeld-stijl als de trainer-kant al gebruikt.
+  // Gevraagd door gebruiker 2026-09-12: die zag alles als "wit bericht".
+  const belangrijk = u.type === 'update' && (tekst.startsWith('⚽') || tekst.startsWith('🔄'));
+  return `<div class="note${belangrijk ? ' note--gedeeld' : ''}" style="margin-bottom:8px">
+    <div class="note-t">${esc(minTxt)}</div>
+    <div class="note-tx">${esc(tekst)}${esc(standTxt)}</div>
+  </div>`;
+}
+
+// Zelfde rolkleur-indeling als fieldRoleClassV2() in index.html (die dit
+// bestand niet laadt — zie de kop van dit bestand voor waarom).
+function fieldRoleClass(label) {
+  if (label === 'GK') return 'rol-keeper';
+  // CV/VV toegevoegd (nieuwe Nederlandse verdediger-labels, 2026-09-14).
+  if (/^(LB|RB|CB|LWB|RWB|DEF|ACHT|CV|VV)/.test(label)) return 'rol-verdediger';
+  if (/^(ST|CF|LW|RW|AANV|VOOR)/.test(label)) return 'rol-aanval';
+  return 'rol-midden';
+}
+
+function renderMiniField(w) {
+  const posities = FORMATIES[w.formatie];
+  if (!posities || !w.opstelling || !w.opstelling.length) return '';
+  const namenPerPos = {};
+  w.opstelling.forEach(o => { namenPerPos[o.pos] = o.naam; });
+  const slots = posities.map(p => {
+    const naam = namenPerPos[p.label] || namenPerPos[p.id];
+    if (!naam) return '';
+    return `<div class="fslot" style="left:${Number(p.x) || 0}%;top:${Number(p.y) || 0}%">
+      <div class="ppill"><span class="ppill-rol ${fieldRoleClass(p.label)}">${esc(p.label)}</span><span class="ppill-nm">${esc(String(naam).split(' ')[0])}</span></div>
+    </div>`;
+  }).join('');
+  return `<div class="card" style="margin-top:10px">
+    <div class="sec">Basisopstelling${w.formatie ? ' · ' + esc(FORMATIE_LABELS[w.formatie] || w.formatie) : ''}</div>
+    <div class="pitch" style="height:auto;aspect-ratio:1.3">${slots}</div>
+  </div>`;
+}
+
+// Drie groepen, rechtstreeks op status (geen "eerstvolgende"-datumvenster meer —
+// op verzoek: een lopende wedstrijd moet altijd direct als LIVE opvallen, en
+// verder is er geen aparte tussengroep nodig naast toekomstig/gespeeld).
+function wedCategorie(w) {
+  if (w.status === 'ft') return 'gespeeld';
+  if (['live_1e', 'pauze_1e', 'rust', 'live_2e', 'pauze_2e'].includes(w.status)) return 'live';
+  return 'toekomst';
+}
+
+function trainerLinkIcon(groot) {
+  if (!heeftTrainerToegang()) return '';
+  const maat = groot ? '34px' : '28px';
+  return `<a href="index.html" title="Naar de trainersapp" class="btn btn--secondary btn--icon" style="width:${maat};height:${maat};flex-shrink:0">🏠</a>`;
+}
+
+async function renderOverzicht() {
+  const app = document.getElementById('app');
+  const wedstrijden = await sbGet('live_wedstrijden?select=*&order=iso_date.asc');
+
+  const kaart = w => {
+    const [thuis, uit] = teamNamen(w);
+    return `<a class="row" href="?wedstrijd=${encodeURIComponent(w.id)}" style="text-decoration:none;border-radius:var(--r-card);box-shadow:var(--sh1);margin-bottom:8px">
+      <div class="pub-card-left">
+        <div class="row-title">${esc(thuis)} – ${esc(uit)}</div>
+        <div class="row-sub">${esc(w.datum)}${w.starttijd ? ' · ' + esc(w.starttijd) : ''}</div>
+      </div>
+      <div class="pub-right">
+        <div class="pub-score num">${esc(w.score_eigen)}–${esc(w.score_tegen)}</div>
+        ${statusChip(w)}
+      </div>
+    </a>`;
+  };
+
+  let html = `
+    <div class="appbar pub-appbar">
+      <div><div class="appbar-h1">FCP 16-2</div><div class="appbar-sub">Live wedstrijdvolgen · seizoen 2026/2027</div></div>
+      ${trainerLinkIcon(true)}
+    </div>
+    <div class="pub-list">`;
+
+  if (!wedstrijden.length) {
+    html += `<div class="empty">Nog geen wedstrijden om te volgen.</div>`;
+  } else {
+    const live      = wedstrijden.filter(w => wedCategorie(w) === 'live');
+    const toekomst  = wedstrijden.filter(w => wedCategorie(w) === 'toekomst');
+    const gespeeld  = wedstrijden.filter(w => wedCategorie(w) === 'gespeeld')
+      .sort((a,b) => (b.iso_date+b.starttijd).localeCompare(a.iso_date+a.starttijd)); // nieuwste eerst
+
+    if (live.length)      html += `<div class="sec" style="margin-top:4px;color:var(--loss)">🔴 Live</div><div class="pub-grid pub-grid--live">` + live.map(kaart).join('') + `</div>`;
+    if (toekomst.length)  html += `<div class="sec" style="margin-top:14px">Toekomstige wedstrijden</div><div class="pub-grid">` + toekomst.map(kaart).join('') + `</div>`;
+    if (gespeeld.length)  html += `<div class="sec" style="margin-top:14px">Gespeeld</div><div class="pub-grid">` + gespeeld.map(kaart).join('') + `</div>`;
+  }
+  html += `</div>`;
+  app.innerHTML = html;
+}
+
+// Vaste systemen staan hierboven hardcoded; een zelfgemaakt (sleepbaar) systeem
+// staat in de custom_formaties-tabel en wordt hier lazy opgehaald zodra een
+// wedstrijd er een blijkt te gebruiken — één keer per formatie-key, daarna
+// zit 'm al in FORMATIES/FORMATIE_LABELS voor de rest van de sessie (incl. de
+// 8-seconden-polling hieronder).
+async function laadCustomFormatieIndienNodig(w) {
+  if (!w.formatie || FORMATIES[w.formatie]) return;
+  const [f] = await sbGet('custom_formaties?select=*&id=eq.' + encodeURIComponent(w.formatie));
+  if (!f) return;
+  const posities = typeof f.posities === 'string' ? JSON.parse(f.posities || '[]') : (f.posities || []);
+  FORMATIES[w.formatie] = posities.map(p => ({ id: p.id, label: p.id.replace(/_/g, '-'), x: p.x, y: p.y }));
+  FORMATIE_LABELS[w.formatie] = f.titel;
+}
+
+async function renderDetail(id) {
+  const app = document.getElementById('app');
+  const [w] = await sbGet('live_wedstrijden?select=*&id=eq.' + encodeURIComponent(id));
+  if (!w) { app.innerHTML = `<div class="empty">Wedstrijd niet gevonden.<br><a href="mockup-live-breed.html">← Terug naar overzicht</a></div>`; return; }
+  await laadCustomFormatieIndienNodig(w);
+  const updates = await sbGet('live_updates?select=*&wedstrijd_id=eq.' + encodeURIComponent(id) + '&order=created_at.desc');
+  const [thuis, uit] = teamNamen(w);
+  const isLive = w.status === 'live_1e' || w.status === 'live_2e';
+
+  app.innerHTML = `
+    <div class="appbar pub-appbar" style="display:block">
+      <div class="pub-back-row">
+        <a class="btn btn--ghost btn--sm" href="mockup-live-breed.html">← Alle wedstrijden</a>
+        ${trainerLinkIcon(false)}
+      </div>
+    </div>
+    <div class="pub-list">
+      <div class="card pub-scorecard">
+        <div class="pub-teams">
+          <div class="pub-team">${esc(thuis)}</div>
+          <div class="pub-score-big num">${esc(w.score_eigen)}–${esc(w.score_tegen)}</div>
+          <div class="pub-team uit">${esc(uit)}</div>
+        </div>
+        <div class="pub-status-row">
+          ${isLive ? '<span class="livedot"></span>' : ''}
+          <span class="pub-status-txt">${statusTekstDetail(w)}</span>
+        </div>
+      </div>
+      <div class="pub-detail-cols">
+        <div class="card pub-verloop" style="margin-top:10px">
+          <div class="sec">Verloop</div>
+          ${updates.length ? updates.map(renderTijdlijnItem).join('') : `<div style="font-size:13px;color:var(--ink3)">Nog geen updates.</div>`}
+        </div>
+        ${renderMiniField(w)}
+      </div>
+    </div>
+  `;
+}
+
+// MOCKUP: binnen de pagina navigeren (de voorbeeldweergave staat geen paginawissel toe)
+let gekozenId = new URLSearchParams(location.search).get('wedstrijd');
+document.addEventListener('click', e => {
+  const a = e.target.closest('#app a[href]');
+  if (!a) return;
+  e.preventDefault();
+  const m = a.getAttribute('href').match(/wedstrijd=([^&]+)/);
+  gekozenId = m ? decodeURIComponent(m[1]) : null;
+  render().then(() => scrollTo(0, 0));
+});
+async function render() {
+  const id = gekozenId;
+  if (id) await renderDetail(id);
+  else await renderOverzicht();
+}
+
+render();
+toonBreedte();
+setInterval(render, 8000); // in de mockup alleen voor de klok; straks Realtime
+</script>
+</body>
+</html>

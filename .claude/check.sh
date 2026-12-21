@@ -20,8 +20,11 @@ goed() { echo "✓ $*"; }
 
 # --- 1. CACHE-versie -----------------------------------------------------
 # Basis = het splitsingspunt met wat gepusht is (niet de tip: die kan voorlopen).
-basis=""
+# In GitHub Actions geeft de workflow de basis mee via CHECK_BASIS (zie
+# .github/workflows/test-en-deploy.yml); lokaal wordt die zelf gezocht.
+basis="${CHECK_BASIS:-}"
 for b in '@{u}' origin/main origin/master; do
+  [ -n "$basis" ] && break
   basis="$(git merge-base HEAD "$b" 2>/dev/null)" && [ -n "$basis" ] && break
 done
 if [ -z "$basis" ]; then

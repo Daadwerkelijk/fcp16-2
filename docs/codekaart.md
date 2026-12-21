@@ -135,4 +135,4 @@ Spelers, Oefeningen, Categorieën, Wedstrijden, Trainingsweken: `create…`,
 ### Constanten en hulp
 `─── FORMATIES LIBRARY` (`FORMATIES_BUILTIN`), `─── SPELVORM` (`loadSpelvorm`,
 `saveFormatie`), `─── TEAM INSTELLINGEN`, `─── Spelerontwikkeling: gedeelde constanten`
-(`FORM_SKILLS`), `─── UTILITIES` (`genId`, `showToast`).
+(`FORM_SKILLS`), `─── UTILITIES` (`genId`, `showToast`, `toonUpdateMelding`).

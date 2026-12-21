@@ -110,10 +110,10 @@ async function sbFetch(path, method = 'GET', body = null, extraHeaders = null, t
 // ervoor dat data (bv. wedstrijduitslagen/opmerkingen) na een refresh weer leek te verdwijnen:
 // de lokale wijziging leek opgeslagen, maar Supabase had 'm nooit ontvangen, dus bij de
 // volgende paginalaad won de oude Supabase-data het weer van de nooit-opgeslagen wijziging.
-async function sbWrite(path, method, body, pogingen = 3) {
+async function sbWrite(path, method, body, pogingen = 3, extraHeaders = null) {
   let r;
   for (let i = 0; i < pogingen; i++) {
-    r = await sbFetch(path, method, body);
+    r = await sbFetch(path, method, body, extraHeaders);
     if (!(r && r._error)) return r; // gelukt
     if (i < pogingen - 1) await new Promise(res => setTimeout(res, 700 * (i + 1)));
   }
@@ -151,11 +151,19 @@ function liveWachtrijAantal() { return liveWachtrij().length; }
 function liveWachtrijBevat(rijId) { return !!rijId && liveWachtrij().some(i => i.rijId === rijId); }
 
 // Pure logica (getest in tests/live-wachtrij-test.html).
-// Tijdelijk = later opnieuw proberen heeft zin.
+// Tijdelijk = later opnieuw proberen heeft zin. 401 = sessie verlopen of nog niet
+// ververst: na (opnieuw) inloggen lukt het wel, dus blijven bewaren. 403 = geen
+// toegang (bv. ingetrokken trainer, RLS weigert): wachten helpt niet, dus een echte fout.
 function wachtrijTijdelijkeFout(res) {
   if (!res || !res._error) return false;
   const s = res.status;
-  return s === 0 || s === 401 || s === 403 || s === 408 || s === 429 || s >= 500;
+  return s === 0 || s === 401 || s === 408 || s === 429 || s >= 500;
+}
+// Wat het label onder de klok zegt (index.html): bij een verlopen sessie helpt
+// bereik niet, dan moet de trainer opnieuw inloggen.
+function liveWachtrijReden() {
+  const eerste = liveWachtrij()[0];
+  return eerste && eerste.laatsteStatus === 401 ? 'inloggen' : 'bereik';
 }
 // Een POST met een al bestaand id: de vorige poging kwam dus wél aan.
 function wachtrijAlOpgeslagen(item, res) {
@@ -166,7 +174,12 @@ function wachtrijAlOpgeslagen(item, res) {
 function wachtrijToevoegen(lijst, item) {
   if (item.samenvoeg) {
     const i = lijst.findIndex(x => x.samenvoeg === item.samenvoeg);
-    if (i >= 0) { const nieuw = lijst.slice(); nieuw[i] = { ...item, pogingen: Math.max(item.pogingen, lijst[i].pogingen) }; return nieuw; }
+    if (i >= 0) {
+      const nieuw = lijst.slice();
+      nieuw[i] = { ...item, pogingen: Math.max(item.pogingen, lijst[i].pogingen),
+        laatsteStatus: item.laatsteStatus != null ? item.laatsteStatus : lijst[i].laatsteStatus };
+      return nieuw;
+    }
   }
   return lijst.concat([item]);
 }
@@ -201,6 +214,7 @@ async function sbLive(path, method, body, opties = {}) {
       showToast('⚠️ Niet opgeslagen: ' + item.label + ' (' + (res.message || ('fout ' + res.status)) + ')', 6000);
     }
     if (!wachtrijTijdelijkeFout(res)) return res; // gelukt, of een fout die wachten niet oplost
+    item.laatsteStatus = res.status;
   }
   bewaarLiveWachtrij(wachtrijToevoegen(liveWachtrij(), item));
   planLiveWachtrij();
@@ -237,8 +251,10 @@ async function verwerkLiveWachtrij(fetcher) {
     if (!eerste) break;
     const res = await stuur(eerste.path, eerste.method, eerste.body, eerste.headers);
     const lijst = liveWachtrij(); // kan intussen gegroeid of samengevoegd zijn
-    const i = lijst.findIndex(x => x.id === eerste.id);
+    let i = lijst.findIndex(x => x.id === eerste.id);
     const gelukt = !(res && res._error) || wachtrijAlOpgeslagen(eerste, res);
+    // Intussen vervangen door een nieuwere versie (samenvoegen)? Dan de fout bij die bijhouden.
+    if (i < 0 && !gelukt && eerste.samenvoeg) i = lijst.findIndex(x => x.samenvoeg === eerste.samenvoeg);
     if (gelukt) {
       if (i >= 0) lijst.splice(i, 1);
       bewaarLiveWachtrij(lijst);
@@ -247,6 +263,7 @@ async function verwerkLiveWachtrij(fetcher) {
     }
     if (i >= 0) {
       lijst[i].pogingen++;
+      lijst[i].laatsteStatus = res ? res.status : 0;
       if (!wachtrijTijdelijkeFout(res) && ++lijst[i].fouten >= WACHTRIJ_MAX_FOUTEN) {
         lijst.splice(i, 1);
         bewaarLiveWachtrij(lijst);
@@ -366,48 +383,86 @@ async function cascadeHernoemWisselreden(oud, nieuw) {
 }
 
 // ─── Datalaag: Basisopstelling ───
+// Speler op een positie: één upsert (pos_id is de primaire sleutel), geen DELETE + POST.
+// Leeg maken: alleen verwijderen.
 async function assignLineupPositie(posId, playerId) {
-  await sbFetch('lineup?pos_id=eq.' + posId, 'DELETE');
-  if (playerId) return await sbWrite('lineup', 'POST', { pos_id:posId, player_id:playerId });
+  if (!playerId) return await sbFetch('lineup?pos_id=eq.' + posId, 'DELETE');
+  return await sbWrite('lineup?on_conflict=pos_id', 'POST', { pos_id:posId, player_id:playerId }, 3, UPSERT_HEADERS);
 }
 async function clearLineupRemote() {
   return await sbFetch('lineup', 'DELETE');
 }
 
+// ─── Datalaag: session_notes (sleutel → tekst) ───
+// Eén verzoek dat bijwerkt of aanmaakt (note_key is de primaire sleutel). Tot
+// 2026-12-21 was dit overal DELETE + POST: viel de verbinding daartussen weg,
+// dan was de waarde in Supabase weg. Met herhaalpogingen en melding (sbWrite).
+const UPSERT_HEADERS = { Prefer: 'return=representation,resolution=merge-duplicates' };
+async function bewaarSessionNote(key, content) {
+  return await sbWrite('session_notes?on_conflict=note_key', 'POST', { note_key: key, content: String(content) }, 3, UPSERT_HEADERS);
+}
+
+// ─── Datalaag: Back-up (alles exporteren) ───
+// Voor de knop "Back-up downloaden" in Instellingen: elke tabel volledig ophalen,
+// per 1000 rijen (de standaard bovengrens van Supabase), gesorteerd op de
+// primaire sleutel zodat de pagina's niet verschuiven. Nieuwe tabel? Hier toevoegen.
+const BACKUP_TABELLEN = {
+  players: 'id', wedstrijden: 'id', live_wedstrijden: 'id', live_updates: 'id',
+  doelpunten: 'id', kaarten: 'id', wissels: 'id', positie_wissels: 'id', formatie_wissels: 'id',
+  lineup: 'pos_id', aanwezigheid: 'id', afwezigheidsperiodes: 'id',
+  training_weken: 'id', training_sessies: 'id', custom_weken: 'id', custom_oef: 'id',
+  categories: 'naam', custom_formaties: 'id', principes: 'id', session_notes: 'note_key',
+  speler_beoordelingen: 'id', trainer_beoordelingen: 'id', trainer_profielen: 'user_id',
+};
+async function haalAllesVoorBackup() {
+  const tabellen = {}, fouten = [];
+  for (const [tabel, sleutel] of Object.entries(BACKUP_TABELLEN)) {
+    const rijen = [];
+    for (let offset = 0; ; offset += 1000) {
+      const res = await sbFetch(tabel + '?select=*&order=' + sleutel + '.asc&limit=1000&offset=' + offset);
+      if (!res || res._error) { fouten.push(tabel + ': ' + (res ? (res.message || res.status) : 'geen koppeling')); break; }
+      rijen.push(...res);
+      if (res.length < 1000) break;
+    }
+    tabellen[tabel] = rijen;
+  }
+  return { tabellen, fouten };
+}
+
 // ─── Datalaag: Afwezigheidsredenen ───
 async function saveAbsRedenenRemote(lijst) {
-  // Mislukt het wissen, dan niet toevoegen: anders staan er twee lijsten.
-  const gewist = await sbWrite('session_notes?note_key=eq.abs_redenen', 'DELETE');
-  if (gewist && gewist._error) return gewist;
-  return await sbWrite('session_notes', 'POST', { note_key:'abs_redenen', content:JSON.stringify(lijst) });
+  return await bewaarSessionNote('abs_redenen', JSON.stringify(lijst));
 }
 
 // ─── Datalaag: Wisselredenen ───
-// Zelfde patroon als afwezigheidsredenen hierboven — session_notes heeft geen inkomende FK,
-// dus DELETE+POST is hier veilig (geen cascade-risico).
 async function saveWisselRedenenRemote(lijst) {
-  const gewist = await sbWrite('session_notes?note_key=eq.wissel_redenen', 'DELETE');
-  if (gewist && gewist._error) return gewist;
-  return await sbWrite('session_notes', 'POST', { note_key:'wissel_redenen', content:JSON.stringify(lijst) });
+  return await bewaarSessionNote('wissel_redenen', JSON.stringify(lijst));
 }
 
 // ─── Datalaag: Trainingsaantekeningen & video-URL's ───
 async function saveTrainingNoteRemote(nk, val) {
-  await sbFetch('session_notes?note_key=eq.' + encodeURIComponent(trainingNoteKey(nk)), 'DELETE');
-  return await sbWrite('session_notes', 'POST', { note_key:trainingNoteKey(nk), content:val });
+  return await bewaarSessionNote(trainingNoteKey(nk), val);
 }
 
 // ─── Datalaag: Aanwezigheid ───
+// Eén upsert voor alle spelers (uniek op training_key + player_id sinds
+// 2026-12-21), daarna pas de regels weg van spelers die niet meer in de lijst
+// staan. Voorheen: eerst alles van deze training wissen en dan per speler een
+// POST — viel de verbinding halverwege weg, dan was de lijst (deels) leeg, en
+// zo waren er ook 20 dubbele regels ontstaan.
 async function saveAanwezigheidRemote(nk, spelers, nkData) {
-  await sbFetch('aanwezigheid?training_key=eq.' + encodeURIComponent(nk), 'DELETE');
-  let succes = true;
-  for (const p of spelers) {
+  const rijen = spelers.map(p => {
     const entry = nkData[p.id] || {};
-    const isAfw = entry.afwezig === true;
-    const res = await sbFetch('aanwezigheid', 'POST', { id:genId(), training_key:nk, player_id:p.id, aanwezig:!isAfw, reden:entry.reden||'' });
-    if (res && res._error) succes = false;
+    return { id:genId(), training_key:nk, player_id:p.id, aanwezig:entry.afwezig !== true, reden:entry.reden||'' };
+  });
+  if (rijen.length) {
+    const res = await sbWrite('aanwezigheid?on_conflict=training_key,player_id', 'POST', rijen, 3, UPSERT_HEADERS);
+    if (res && res._error) return false;
   }
-  return succes;
+  const blijven = spelers.map(p => '"' + String(p.id).replace(/"/g, '') + '"').join(',');
+  const res = await sbFetch('aanwezigheid?training_key=eq.' + encodeURIComponent(nk)
+    + (blijven ? '&player_id=not.in.(' + encodeURIComponent(blijven) + ')' : ''), 'DELETE');
+  return !(res && res._error);
 }
 
 // createOefeningQuick gebruikt bewust sbWrite (met herhaalpogingen) — anders dan
@@ -1598,9 +1653,7 @@ function saveTeamInstellingen(config) {
   localStorage.setItem('fcp_team_config', JSON.stringify(config));
   // Sync naar Supabase via session_notes
   if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    sbFetch('session_notes?note_key=eq.team_config', 'DELETE').then(() =>
-      sbFetch('session_notes', 'POST', { note_key:'team_config', content:JSON.stringify(config) })
-    );
+    bewaarSessionNote('team_config', JSON.stringify(config));
   }
 }
 
@@ -1613,9 +1666,7 @@ function saveSpelvorm(spelvorm) {
   localStorage.setItem('fcp_spelvorm', String(sv));
   // Sync naar Supabase via session_notes, zelfde patroon als team_config
   if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    sbFetch('session_notes?note_key=eq.spelvorm', 'DELETE').then(() =>
-      sbFetch('session_notes', 'POST', { note_key:'spelvorm', content:String(sv) })
-    );
+    bewaarSessionNote('spelvorm', String(sv));
   }
   return sv;
 }
@@ -1628,9 +1679,7 @@ function saveSpelvorm(spelvorm) {
 function saveFormatie(id) {
   localStorage.setItem('fcp_formatie', id);
   if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    sbFetch('session_notes?note_key=eq.actieve_formatie', 'DELETE').then(() =>
-      sbFetch('session_notes', 'POST', { note_key:'actieve_formatie', content:id })
-    );
+    bewaarSessionNote('actieve_formatie', id);
   }
   return id;
 }
@@ -1642,9 +1691,7 @@ function saveFormatie(id) {
 function saveFormatieFallback(id) {
   localStorage.setItem('fcp_formatie_fallback', id);
   if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    sbFetch('session_notes?note_key=eq.fallback_formatie', 'DELETE').then(() =>
-      sbFetch('session_notes', 'POST', { note_key:'fallback_formatie', content:id })
-    );
+    bewaarSessionNote('fallback_formatie', id);
   }
   return id;
 }

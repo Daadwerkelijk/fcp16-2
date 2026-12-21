@@ -132,6 +132,19 @@ gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
 - Label onder de klok alleen als er iets wacht; "Einde wedstrijd" vraagt dan eerst
   bevestiging (mockup goedgekeurd 2026-12-21, daarna weggehaald volgens BACKLOG.md).
 
+## Opslaan zonder verwijderen + opnieuw aanmaken (2026-12-21)
+
+- `session_notes` (team_config, spelvorm, formaties, redenen, trainingsnotities):
+  altijd via `bewaarSessionNote()` (één upsert), nooit DELETE + POST.
+- `lineup`: upsert op `pos_id`. `aanwezigheid`: uniek op (training_key,
+  player_id) sinds 2026-12-21 (20 identieke dubbelen opgeruimd, akkoord
+  gebruiker); opslaan = één upsert voor alle spelers, daarna pas de regels van
+  spelers die niet meer in de lijst staan weg.
+- 403 (geen toegang) in de Live-wachtrij is een echte fout, 401 (sessie verlopen)
+  blijft bewaard tot opnieuw inloggen; het label zegt dan "Opnieuw inloggen nodig".
+- Back-up: Instellingen → "Back-up downloaden" (`haalAllesVoorBackup`, alle
+  tabellen in `BACKUP_TABELLEN`). Nieuwe tabel? Daar toevoegen.
+
 ## RLS-policies (2026-12-21)
 
 Policies roepen `(select public.is_actief_trainer())` aan, niet de kale

@@ -31,6 +31,7 @@ const ids = () => liveWachtrij().map(i => i.id);
     testGelijk('sessie verlopen (401)', true, wachtrijTijdelijkeFout({ _error: true, status: 401 }));
     testGelijk('serverfout (503)', true, wachtrijTijdelijkeFout({ _error: true, status: 503 }));
     testGelijk('ongeldige data (400) is geen tijdelijke fout', false, wachtrijTijdelijkeFout({ _error: true, status: 400 }));
+    testGelijk('geen toegang (403, bv. ingetrokken trainer) is geen tijdelijke fout', false, wachtrijTijdelijkeFout({ _error: true, status: 403 }));
     testGelijk('gelukt is geen fout', false, wachtrijTijdelijkeFout([{ id: 1 }]));
     testGelijk('wachtrij-antwoord is geen fout', false, wachtrijTijdelijkeFout({ _wachtrij: true }));
   });
@@ -108,6 +109,31 @@ const ids = () => liveWachtrij().map(i => i.id);
       return { _error: true, status: 0 };
     });
     testGelijk('nieuwere notities wachten nog', [2], ids());
+  });
+
+  await test('reden voor het label: bereik of opnieuw inloggen', async () => {
+    bewaarLiveWachtrij([item(1), item(2)]);
+    await verwerkLiveWachtrij(async () => ({ _error: true, status: 0 }));
+    testGelijk('geen bereik', 'bereik', liveWachtrijReden());
+    await verwerkLiveWachtrij(async () => ({ _error: true, status: 401, message: 'JWT expired' }));
+    testGelijk('sessie verlopen', 'inloggen', liveWachtrijReden());
+    testGelijk('blijft bewaard', [1, 2], ids());
+  });
+
+  await test('geen toegang (403): na ' + WACHTRIJ_MAX_FOUTEN + ' pogingen opgegeven', async () => {
+    bewaarLiveWachtrij([item(1)]);
+    for (let i = 0; i < WACHTRIJ_MAX_FOUTEN; i++) await verwerkLiveWachtrij(async () => ({ _error: true, status: 403, message: 'new row violates row-level security policy' }));
+    testGelijk('wachtrij leeg', [], ids());
+  });
+
+  await test('fout bij een item dat intussen is samengevoegd, telt bij de nieuwe versie', async () => {
+    bewaarLiveWachtrij([item(1, { samenvoeg: 'n' })]);
+    await verwerkLiveWachtrij(async () => {
+      bewaarLiveWachtrij(wachtrijToevoegen(liveWachtrij(), item(2, { samenvoeg: 'n', pogingen: 0 })));
+      return { _error: true, status: 401 };
+    });
+    testGelijk('nieuwe versie wacht, met de laatste status', [[2, 401]], liveWachtrij().map(i => [i.id, i.laatsteStatus]));
+    testGelijk('label: opnieuw inloggen', 'inloggen', liveWachtrijReden());
   });
 
   await test('liveWachtrijBevat', () => {

@@ -39,6 +39,8 @@ document.getElementById('app').addEventListener('load', () => setTimeout(async (
       const sleutel = pad.split('note_key=eq.')[1]; rijen = rijen.filter(r => r.note_key !== sleutel); return [];
     }
     if (postFaalt) return { _error: true, status: 500, message: 'test' };
+    // Upsert (on_conflict=note_key, sinds 2026-12-21): bestaande rij met die sleutel vervangen.
+    if (pad.includes('on_conflict=note_key')) rijen = rijen.filter(r => r.note_key !== body.note_key);
     rijen.push(body); return [body];
   };
   app.sbWrite = (pad, methode, body) => app.sbFetch(pad, methode, body);
@@ -63,9 +65,10 @@ document.getElementById('app').addEventListener('load', () => setTimeout(async (
       zet(['A', 'B', 'C'], ['A', 'B', 'C']);
       app[verplaats](0, 1); app[verplaats](1, 1); app[verplaats](0, 1); await wacht(120);
       testGelijk(soort + ': drie snelle tikken geven één rij met de laatste stand', [['C', 'B', 'A']], inDb(notitie));
+      // Eén upsert, geen DELETE + POST meer: een bestaande rij wordt vervangen, nooit verdubbeld.
       zet(['A', 'B'], ['A', 'B']); rijen = [{ note_key: notitie, content: '["oud"]' }]; deleteFaalt = true;
       app[verplaats](0, 1); await wacht(60); deleteFaalt = false;
-      testGelijk(soort + ': mislukt wissen geeft geen dubbele rij', [['oud']], inDb(notitie));
+      testGelijk(soort + ': bestaande rij wordt vervangen, nooit dubbel', [['B', 'A']], inDb(notitie));
       // Hernoemen terwijl de lijst niet opgeslagen kan worden: niets half doorvoeren.
       zet(['A', 'B'], ['A', 'B']); app.localStorage.setItem('fcp_aanw', JSON.stringify({ t1: { s1: { afwezig: true, reden: 'A' } } }));
       app[bewerk](0); await wacht(30); $(bewerkInvoer).value = 'Nieuw'; postFaalt = true; await app[bewaarNaam](0); await wacht(30); postFaalt = false;

@@ -24,7 +24,10 @@ Datum: ____________  Wijziging getest: ____________
 - [ ] **Opstelling maken** — een formatie kiezen en spelers plaatsen via
       Team → Opstelling, en per wedstrijd; blijft bewaard na herladen.
 - [ ] **Training/oefening plannen** — een trainingsweek/-sessie inplannen
-      en aanwezigheid registreren (Agenda → training).
+      en aanwezigheid registreren (Agenda → training); na herladen staat de
+      aanwezigheid nog goed.
+- [ ] **Back-up** — Instellingen → "Back-up downloaden" geeft een bestand
+      `fcp16-2-backup-<datum>.json` en de melding "Back-up gedownload".
 
 ## Aandachtspunten
 

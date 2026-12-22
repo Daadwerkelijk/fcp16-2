@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Datalaag tests</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}li{margin:2px 0}</style>
+</head>
+<body>
+<h1>Datalaag tests</h1>
+<p>Lezen, opslaan en sessie uit <code>app.js</code> (sbFetch, sbWrite, sbFetchAlles, refreshAuthSession, publiekeOpstelling). Zonder netwerk: <code>fetch</code> is nagebootst.</p>
+<ul id="uitslag"></ul>
+<script src="../app.js"></script>
+<script>
+const resultaten = [];
+function testGelijk(naam, verwacht, werkelijk) {
+  const ok = JSON.stringify(verwacht) === JSON.stringify(werkelijk);
+  resultaten.push({ naam, ok, tekst: ok ? '' : ' — verwacht ' + JSON.stringify(verwacht) + ', kreeg ' + JSON.stringify(werkelijk) });
+}
+async function test(naam, fn) {
+  try { await fn(); } catch (e) { resultaten.push({ naam, ok: false, tekst: ' — ' + e.name + ': ' + e.message }); }
+}
+
+(async () => {
+  // Nooit het echte netwerk of de echte sessie op dit apparaat gebruiken.
+  const SLEUTELS = ['sb_access_token', 'sb_refresh_token', 'sb_expires_at', WACHTRIJ_SLEUTEL];
+  const bewaard = SLEUTELS.map(k => localStorage.getItem(k));
+  const echteFetch = window.fetch;
+  const antwoord = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  let verzoeken = [];
+  const nepFetch = fn => { verzoeken = []; window.fetch = async (url, opts) => { verzoeken.push((opts && opts.method || 'GET') + ' ' + url); return fn(url, opts, verzoeken.length); }; };
+  const sessie = over => { AUTH_ACCESS_TOKEN = 'toegang'; AUTH_REFRESH_TOKEN = 'ververs'; AUTH_EXPIRES_AT = Math.floor(Date.now() / 1000) + over; };
+  SB_URL = 'https://voorbeeld.invalid'; SB_KEY = 'anon';
+
+  await test('meer dan 1000 rijen', async () => {
+    sessie(3600);
+    const alles = Array.from({ length: 2300 }, (_, i) => ({ id: i }));
+    nepFetch(url => { const q = new URL(url).searchParams; const o = +q.get('offset'); return antwoord(200, alles.slice(o, o + Math.min(+q.get('limit'), 1000))); });
+    const r = await sbFetchAlles('t?select=id&order=id');
+    testGelijk('alle rijen, geen dubbele', 2300, new Set(r.map(x => x.id)).size);
+    testGelijk('in drie keer', 3, verzoeken.length);
+    nepFetch((u, o, n) => n === 1 ? antwoord(200, alles.slice(0, 1000)) : antwoord(503, {}));
+    testGelijk('mislukt halverwege = fout, geen halve lijst', true, !!(await sbFetchAlles('t?select=id&order=id'))._error);
+    testGelijk('haalRijen geeft dan een lege lijst', [], await haalRijen('t?select=id&order=id'));
+  });
+
+  await test('sessie verlopen zonder bereik', async () => {
+    sessie(-10);
+    nepFetch(() => { throw new TypeError('Failed to fetch'); });
+    testGelijk('fout in plaats van een lege lijst', 0, (await sbFetch('t')).status);
+    testGelijk('alleen het verversen geprobeerd', 1, verzoeken.length);
+    testGelijk('sessie blijft staan', 'ververs', AUTH_REFRESH_TOKEN);
+    nepFetch(() => antwoord(503, {}));
+    await refreshAuthSession();
+    testGelijk('storing (503): sessie blijft', 'ververs', AUTH_REFRESH_TOKEN);
+    nepFetch(() => antwoord(429, {}));
+    await refreshAuthSession();
+    testGelijk('te veel verzoeken (429): sessie blijft', 'ververs', AUTH_REFRESH_TOKEN);
+    nepFetch(() => antwoord(400, {}));
+    await refreshAuthSession();
+    testGelijk('afgewezen (400): uitgelogd', '', AUTH_REFRESH_TOKEN);
+  });
+
+  await test('opslaan met herhaling', async () => {
+    sessie(3600);
+    nepFetch((u, o, n) => { if (n === 1) throw new TypeError('Failed to fetch'); return antwoord(409, { message: 'duplicate' }); });
+    testGelijk('409 na een weggevallen antwoord = opgeslagen', true, await sbWrite('t', 'POST', { id: 'a' }));
+    nepFetch(() => antwoord(409, { message: 'duplicate' }));
+    testGelijk('meteen 409 = echte fout', 409, (await sbWrite('t', 'POST', { id: 'a' }, 2)).status);
+    nepFetch(() => antwoord(200, []));
+    testGelijk('PATCH die niets raakt = fout', true, !!(await sbWrite('t?id=eq.x', 'PATCH', { a: 1 }, 1))._error);
+  });
+
+  await test('live-wedstrijd klaarzetten', async () => {
+    sessie(3600);
+    localStorage.removeItem(WACHTRIJ_SLEUTEL);
+    const w = { id: 'w1', tegenstander: 'T', wed_lineup: { CB_L: 's1', CB_R: null, GK: 'weg' } };
+    const sp = [{ id: 's1', naam: 'Speler A' }];
+    testGelijk('publieke opstelling zonder lege plekken', [{ pos: 'CB-L', naam: 'Speler A' }], publiekeOpstelling(w.wed_lineup, sp));
+    nepFetch(() => { throw new TypeError('Failed to fetch'); });
+    await syncLiveWedstrijd(w, sp);
+    const l = liveWachtrij();
+    testGelijk('zonder bereik: komt in de wachtrij', 1, l.length);
+    testGelijk('overschrijft later niets', true, /ignore-duplicates/.test(l[0].headers.Prefer) && /on_conflict=id/.test(l[0].path));
+  });
+
+  window.fetch = echteFetch;
+  SLEUTELS.forEach((k, i) => { if (bewaard[i] === null) localStorage.removeItem(k); else localStorage.setItem(k, bewaard[i]); });
+
+  const ul = document.getElementById('uitslag');
+  resultaten.forEach(r => {
+    const li = document.createElement('li');
+    li.textContent = (r.ok ? '✅ ' : '❌ ') + r.naam + r.tekst;
+    ul.appendChild(li);
+    console.log(li.textContent);
+  });
+  const fout = resultaten.filter(r => !r.ok).length;
+  document.title = (fout ? '❌ ' + fout + ' fout' : '✅ alles groen') + ' — datalaag';
+})();
+</script>
+</body>
+</html>

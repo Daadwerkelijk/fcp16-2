@@ -39,6 +39,8 @@ if ! printf '%s\n' "$assets" | grep -qx 'app.js'; then
   meld "ASSETS-lijst in sw.js niet te lezen (app.js niet gevonden): CACHE-controle kan niet."
   exit 1
 fi
+# Ontbreekt een bestand uit de lijst, dan mislukt de installatie van elke nieuwe versie.
+for a in $assets; do [ -f "$a" ] || meld "Bestand uit de ASSETS-lijst van sw.js bestaat niet: $a"; done
 gecachet="$( { echo sw.js; printf '%s\n' "$assets"; } | sort -u )"
 raak="$(comm -12 <(printf '%s\n' "$gewijzigd") <(printf '%s\n' "$gecachet") | tr '\n' ' ')"
 if [ -n "${raak// /}" ]; then

@@ -24,17 +24,12 @@
 .crest{width:36px;height:36px;border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--ink3);flex-shrink:0}
 .stat-n{font-size:22px;font-weight:700;letter-spacing:-.03em}
 .stat-l{font-size:11px;color:var(--ink3);font-weight:600;margin-top:1px}
-/* Speler-bewerken: wedstrijdgeschiedenis (cijfer + MOTM per wedstrijd) —
-   gemeld door gebruiker 2026-09-14, mockup design/speler-overzicht/. */
-.wed-hist-row{display:grid;grid-template-columns:1fr 40px 24px;align-items:center;gap:10px;padding:9px 0}
-.wed-hist-row+.wed-hist-row{box-shadow:inset 0 1px 0 var(--line)}
 .sheet-overlay{position:fixed;inset:0;background:rgba(20,17,14,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet-overlay.verborgen{display:none}
 .sheet-wrap{width:100%;max-width:480px}
 .fo-slot{position:absolute;transform:translate(-50%,-50%);z-index:2;touch-action:none;cursor:grab}
 .fo-slot.dragging{cursor:grabbing;z-index:50}
 .fo-slot.dragging .ppill{box-shadow:0 4px 14px rgba(0,0,0,.45)}
-.bg-fill{height:100%}
 /* Live-wachtrij bij slecht bereik (sbLive in app.js) */
 .lt-wachtrij-knop{border:none;cursor:pointer;font-family:var(--font)}
 .lt-wacht{font-size:11.5px;font-weight:700;color:var(--ink3);margin-top:3px}
@@ -658,13 +653,6 @@ pasThemaV2Toe(themaV2Modus());
 // ─── Data direct uit localStorage — zelfde sleutels als app.js.
 // app.js wordt nu wél geladen (zie script-tag hierboven) zodat de centrale
 // Supabase-/localStorage-datalaag herbruikt kan worden. ───
-// Escape gebruikersinvoer voordat 'ie in een innerHTML-string terechtkomt.
-// Zonder dit is elk vrij tekstveld (spelernaam, tegenstander, oefeningnaam,
-// notities, ...) een stored-XSS-gat: tekst die toevallig op HTML lijkt wordt
-// dan als echte HTML/JS geïnterpreteerd zodra 'm ergens getoond wordt.
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-}
 // Inline veldvalidatie i.p.v. native alert() — een alert() blokkeert het hele
 // tabblad totdat iemand 'm wegklikt (breekt ook geautomatiseerd testen) en
 // past niet bij een ontwerp dat bewust geen native dialogen gebruikt.
@@ -683,6 +671,21 @@ function toonVeldFout(inputId, bericht) {
   foutEl.textContent = bericht;
   input.addEventListener('input', function wis() { input.style.borderColor = ''; foutEl.remove(); input.removeEventListener('input', wis); }, { once: true });
 }
+// Verwijderen e.d. vraagt om een tweede tik binnen 3 seconden op dezelfde knop.
+const TWEEDE_TIK_TEKST = 'Zeker weten? Nog een tik';
+function tweedeTik(btn) {
+  if (btn.textContent === TWEEDE_TIK_TEKST) return true;
+  const tekst = btn.textContent;
+  btn.textContent = TWEEDE_TIK_TEKST;
+  setTimeout(() => { if (btn.isConnected) btn.textContent = tekst; }, 3000);
+  return false;
+}
+// Toont een melding als een opslagactie (sbWrite/sbLive in app.js) mislukte. Geeft dan true.
+function meldOpslagFout(res, wat = 'Niet opgeslagen naar Supabase') {
+  if (!(res && res._error)) return false;
+  showToast('⚠️ ' + wat + ': ' + foutTekst(res));
+  return true;
+}
 function ls(key, val) {
   const terugval = JSON.parse(val);
   try {
@@ -696,7 +699,6 @@ function ls(key, val) {
     return opgeslagen;
   } catch (e) { return terugval; }
 }
-function isoVan(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
 function sessieDatum(weekIsoDate, sessie, si) {
   const DAGMAP = {maandag:0,dinsdag:1,woensdag:2,donderdag:3,vrijdag:4,zaterdag:5,zondag:6};
   const dagTxt = (sessie.dag||'').toLowerCase();
@@ -706,7 +708,6 @@ function sessieDatum(weekIsoDate, sessie, si) {
   d.setDate(d.getDate() + offset);
   return d;
 }
-const MAAND_KORT = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
 const MAAND_VOL = ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'];
 const DAG_KORT = ['zo','ma','di','wo','do','vr','za'];
 const DAG_VOL = ['zondag','maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag'];
@@ -769,7 +770,7 @@ async function gebruikteAfwezigheidsredenen() {
   wedstrijden().forEach(w => {
     afwezigLijst(w).forEach(a => { if (a && a.reden) set.add(a.reden); });
   });
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const periodes = await haalAlleAfwezigheidsperiodes();
     periodes.forEach(p => { if (p.reden) set.add(p.reden); });
   }
@@ -777,7 +778,7 @@ async function gebruikteAfwezigheidsredenen() {
 }
 async function gebruikteWisselredenen() {
   const set = new Set();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const alleWissels = await haalAlleWissels();
     alleWissels.forEach(w => { if (w.reden) set.add(w.reden); });
   }
@@ -805,18 +806,11 @@ function getISOWeekV2(d) {
 // altijd "middelste/enige op deze lijn", ook als er geen soortgenoot is om
 // van te onderscheiden (afgestemd met gebruiker 2026-09-14).
 const ALL_POS_OPTS_V2 = ['Keeper','CV-L','CV-C','CV-R','VV-L','VV-R','MID-L','MID-C','MID-R','MID-CL','MID-CR','AM-L','AM-C','AM-R','AANV-L','AANV-C','AANV-R'];
-const FORM_SKILLS_V2 = {
-  Techniek: ['Balcontrole','Dribbel','Passen van de bal','Schieten op doel'],
-  Tactiek: ['Positiespel','Inzicht','Teamplayer'],
-  Fysiek: ['Conditie','Explosieve kracht','Duel kracht'],
-  Mentaal: ['Gedrag','Motivatie','Aandacht','Discipline','Omgaan met tegenslag'],
-};
-const SKILL_OPTIES_V2 = ['Ontwikkel punt','Voldoende','Goed','Zeer goed'];
 const SKILL_NIVEAU_PCT_V2 = { 'Ontwikkel punt':2, 'Voldoende':34, 'Goed':66, 'Zeer goed':98 };
 let beoordelingCacheV2 = {};
 async function laadBeoordelingenV2(spelerId) {
   if (beoordelingCacheV2[spelerId]) return beoordelingCacheV2[spelerId];
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return { spelerHist: [], trainerHist: [] };
+  if (!supabaseReady) return { spelerHist: [], trainerHist: [] };
   const [spelerHist, trainerHist] = await Promise.all([
     haalSpelerBeoordelingenGeschiedenis(spelerId),
     haalTrainerBeoordelingenGeschiedenis(spelerId),
@@ -828,25 +822,15 @@ async function laadBeoordelingenV2(spelerId) {
 // ─── Formaties: ingebouwde systemen uit app.js (FORMATIES_BUILTIN, alle
 // spelvormen) + eigen systemen uit custom_formaties. ───
 function customFormaties() { return ls('fcp_custom_formaties', '[]'); }
-const ROL_NAAR_ROLE_V2 = { verdediger:'back', midden:'dm', aanval:'st', keeper:'keeper' };
-function normaliseerCustomFormatieV2(f) {
-  // label: opgeslagen naam (wedstrijd-eigen systeem na slepen tijdens Live), anders van de id.
-  const pos = (f.posities || []).map(p => ({ id:p.id, label:p.label || p.id.replace(/_/g,'-'), role:ROL_NAAR_ROLE_V2[p.rol]||'dm', x:p.x, y:p.y }));
-  return { label:f.titel, spelvorm:f.spelvorm, pos, eigen:true, wedstrijdId:f.wedstrijd_id || null };
-}
 function alleFormatiesV2() {
   const eigen = {};
-  customFormaties().forEach(f => { eigen[f.id] = normaliseerCustomFormatieV2(f); });
+  customFormaties().forEach(f => { eigen[f.id] = normaliseerCustomFormatie(f); });
   return { ...FORMATIES_BUILTIN, ...eigen };
 }
 function fieldRoleClassV2(label) {
   // Herkenning staat in app.js (rolVanPositieLabel), gedeeld met de positie-
   // reconstructie — CV/VV (2026-09-14) en oude codes blijven herkend.
   return { keeper: 'rol-keeper', verdediger: 'rol-verdediger', aanval: 'rol-aanval', midden: 'rol-midden' }[rolVanPositieLabel(label)];
-}
-function ppillRolClassV2(label) {
-  const r = fieldRoleClassV2(label);
-  return r === 'rol-keeper' ? 'rol-keeper' : r === 'rol-verdediger' ? 'rol-verdediger' : r === 'rol-aanval' ? 'rol-aanval' : 'rol-midden';
 }
 
 // ─── Live-state (het interactiepatroon zelf — klok, stappers, notities,
@@ -876,7 +860,7 @@ function alleAgendaItems() {
     // Zelfde datumgrens als de trainingen hieronder, 
     // vergeleken op isoDate.
     const afgerond = w.gespeeld || w.isoDate < isoVan(new Date());
-    const tel = aanwezigTeller(spAlle, w.isoDate, afwezigLijst(w).map(a => (a && a.pid) ? a.pid : a));
+    const tel = aanwezigTeller(spAlle, w.isoDate, afwezigLijst(w).map(a => afwezigPid(a)));
     items.push({
       type: 'wedstrijd', isoDate: w.isoDate, tijd: w.starttijd || '',
       titel: w.tegenstander || '?',
@@ -895,12 +879,12 @@ function alleAgendaItems() {
     });
   });
 
-  customWeken().forEach((wk, wi) => {
+  customWeken().forEach((wk, wi, weken) => {
     if (!wk.isoDate || !wk.sessies) return;
     wk.sessies.forEach((s, si) => {
       const d = sessieDatum(wk.isoDate, s, si);
       const iso = isoVan(d);
-      const nk = s.id || ('cw' + wi + '_' + si);
+      const nk = sessieKey(weken, wi, si);
       const inVerleden = iso < isoVan(new Date());
       const tel = aanwezigTeller(spAlle, iso, Object.entries(aanw[nk] || {}).filter(([, v]) => v && v.afwezig).map(([pid]) => pid));
       const aanwTxt = tel.totaal ? tel.aanwezig + '/' + tel.totaal : '';
@@ -926,7 +910,7 @@ function alleAgendaItems() {
 // het team zitten. Afgestemd met gebruiker 2026-10-16 (mockup-verjaardagen.html).
 let geboortedataV2 = {}; // speler_id → 'JJJJ-MM-DD'
 async function laadGeboortedataV2() {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return;
+  if (!supabaseReady) return;
   const nieuw = {};
   (await haalAlleSpelerBeoordelingen()).forEach(r => { if (r.data && r.data.geboortedatum) nieuw[r.speler_id] = r.data.geboortedatum; });
   geboortedataV2 = nieuw;
@@ -1079,7 +1063,7 @@ function renderVandaag() {
 async function checkLiveBannerV2() {
   const el = document.getElementById('v-live-banner');
   if (!el) return; // ander scherm inmiddels actief
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) { el.innerHTML = ''; return; }
+  if (!supabaseReady) { el.innerHTML = ''; return; }
   const live = await haalActieveLiveWedstrijd();
   const elNu = document.getElementById('v-live-banner');
   if (!elNu) return; // scherm intussen weg/opnieuw gerenderd terwijl dit liep
@@ -1183,14 +1167,14 @@ function renderAgenda() {
 // ─── Wedstrijd — kijken ───
 // Zelfde principe als checkPeriodeAfwezigTraining, maar voor wedstrijden — die
 // hebben hun eigen afwezig-array op de wedstrijd zelf i.p.v. de gedeelde
-// aanwezigheids-tabel. (a && a.pid ? a.pid : a) volgt dezelfde defensieve
+// aanwezigheids-tabel. afwezigPid() volgt dezelfde defensieve
 // omgang met het oude bare-pid-formaat als de rest van deze functies elders.
 async function checkPeriodeAfwezigWedstrijd(w) {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady || !w.isoDate) return;
+  if (!supabaseReady || !w.isoDate) return;
   const periodes = await haalAfwezigheidsperiodesInclFormulier();
   if (!periodes.length) return;
   const afwezig = afwezigLijst(w);
-  const bekend = new Set(afwezig.map(a => (a && a.pid) ? a.pid : a));
+  const bekend = new Set(afwezig.map(a => afwezigPid(a)));
   let gewijzigd = false;
   spelers().forEach(p => {
     if (bekend.has(p.id)) return;
@@ -1201,7 +1185,7 @@ async function checkPeriodeAfwezigWedstrijd(w) {
   w.afwezig = afwezig;
   const lijst = wedstrijden();
   const idx = lijst.findIndex(x => x.id === w.id);
-  if (idx > -1) { lijst[idx] = w; localStorage.setItem('fcp_wed', JSON.stringify(lijst)); }
+  if (idx > -1) { lijst[idx] = w; saveWedstrijden(lijst); }
   await updateWedstrijd(w.id, { afwezig: JSON.stringify(afwezig) });
 }
 // Gedeelde chips+knop-renderer voor wedstrijd-afwezigheid — gebruikt door zowel
@@ -1211,7 +1195,7 @@ async function checkPeriodeAfwezigWedstrijd(w) {
 function wedAfwezigChipsHtml(w) {
   return (afwezigLijst(w).length
     ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' + afwezigLijst(w).map(a => {
-        const pid = (a && a.pid) ? a.pid : a;
+        const pid = afwezigPid(a);
         const reden = (a && a.reden) || '';
         const p = spelers().find(x => x.id === pid);
         return '<span class="chip" aria-pressed="true" style="cursor:pointer" onclick="verwijderWedAfwezig(\'' + pid + '\')">' + esc(p ? p.naam : '?') + (reden ? ' · ' + esc(reden) : '') + ' ✕</span>';
@@ -1296,10 +1280,10 @@ async function slaWedAfwezigOp() {
   if (!w) { closeWedAfwezigSheet(); return; }
   w.afwezig = afwezigLijst(w);
   w.afwezig.push({ pid, reden });
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     const res = await updateWedstrijd(w.id, { afwezig: JSON.stringify(w.afwezig) });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   closeWedAfwezigSheet();
   wedAfwezigNaWijziging(w);
@@ -1308,11 +1292,11 @@ async function verwijderWedAfwezig(pid) {
   const lijst = wedstrijden();
   const w = lijst.find(x => x.id === huidigWedstrijdId);
   if (!w) return;
-  w.afwezig = afwezigLijst(w).filter(a => ((a && a.pid) ? a.pid : a) !== pid);
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  w.afwezig = afwezigLijst(w).filter(a => afwezigPid(a) !== pid);
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     const res = await updateWedstrijd(w.id, { afwezig: JSON.stringify(w.afwezig) });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   wedAfwezigNaWijziging(w);
 }
@@ -1329,7 +1313,7 @@ async function toonWedstrijd(id) {
   // een wedstrijd al live was, en "Live starten" bood dan alsnog een verse
   // (potentieel overschrijvende) sessie aan.
   const LT_LOPEND_STATUS = ['live_1e', 'pauze_1e', 'rust', 'live_2e', 'pauze_2e'];
-  const liveInfo = (typeof supabaseReady !== 'undefined' && supabaseReady) ? await haalLiveStatus(id) : null;
+  const liveInfo = supabaseReady ? await haalLiveStatus(id) : null;
   const isLiveElders = !!(liveInfo && LT_LOPEND_STATUS.includes(liveInfo.status));
   // Wedstrijdverloop (notities) — gevraagd door gebruiker 2026-09-13: na het
   // sluiten van een wedstrijd was de enige manier om de notities/wissel-
@@ -1339,16 +1323,14 @@ async function toonWedstrijd(id) {
   // gewoon diezelfde bron alleen-lezen tonen, geen aparte wissels-tabel
   // nodig.
   let wedVerloopNotities = [];
-  if (w.gespeeld && typeof supabaseReady !== 'undefined' && supabaseReady) {
-    const notitiesRes = await sbFetch('session_notes?select=content&note_key=eq.live_notities_' + id);
-    const notitiesRaw = notitiesRes && notitiesRes[0] && notitiesRes[0].content;
-    if (notitiesRaw) { try { wedVerloopNotities = JSON.parse(notitiesRaw); } catch(e) {} }
+  if (w.gespeeld && supabaseReady) {
+    wedVerloopNotities = notitiesUitRij(await haalLiveNotities(id) || []);
   }
   const sp = spelers();
   // Selectie-teller: spelers die op de wedstrijddatum in het team zaten —
   // zelfde regel als alleAgendaItems()/renderTrainingSessie() (aanwezigTeller()
   // in app.js; gemeld 2026-09-23 en 2026-10-14).
-  const tel = aanwezigTeller(sp, w.isoDate, afwezigLijst(w).map(a => (a && a.pid) ? a.pid : a));
+  const tel = aanwezigTeller(sp, w.isoDate, afwezigLijst(w).map(a => afwezigPid(a)));
   const d = new Date(w.isoDate);
 
   // Detail-archetype: score+Selectie+Spelers in de linkerkolom, Wedstrijdverloop
@@ -1547,7 +1529,7 @@ function opstPitchHtml(f, lineup, ctx) {
     const naam = spelers().find(p => p.id === lineup[pos.id]);
     const proj = veldProjecteer(pos.x, pos.y);
     return '<div class="fslot" style="left:' + proj.x + '%;top:' + proj.y + '%" onclick="openOpstSlotKiezer(\'' + pos.id + '\',' + ctx + ')">'
-      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + ppillRolClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Leeg') + '</span></div></div>';
+      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + fieldRoleClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Leeg') + '</span></div></div>';
   }).join('');
 }
 function opstWhatsappTekst(f, lineup) {
@@ -1559,23 +1541,23 @@ function opstWhatsappTekst(f, lineup) {
 const teamOpstCtx = {
   formatie() { const alle = alleFormatiesV2(); let a = localStorage.getItem('fcp_formatie') || '4222'; if (!alle[a]) a = Object.keys(alle)[0]; return alle[a]; },
   getLineup() { return ls('fcp_lineup', '{}'); },
-  setLineup(l) { localStorage.setItem('fcp_lineup', JSON.stringify(l)); },
+  setLineup(l) { saveLineup(l); },
   herrender() { renderTeamOpstelling(); },
   // Team-brede hoofdopstelling heeft geen "afwezig voor déze wedstrijd"-concept.
   afwezigeIds() { return new Set(); },
   async remoteSync(lineup, geraakt) {
     for (const pos of geraakt) {
       const res = await assignLineupPositie(pos, lineup[pos] || null);
-      if (res && res._error) showToast('⚠️ Opstelling niet opgeslagen naar Supabase: ' + (res.message || res.status));
+      meldOpslagFout(res, 'Opstelling niet opgeslagen naar Supabase');
     }
   },
 };
 async function teamOpstWissen(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Wissen'; }, 3000); return; }
-  localStorage.setItem('fcp_lineup', '{}');
+  if (!tweedeTik(btn)) return;
+  saveLineup({});
   if (supabaseReady) {
     const res = await clearLineupRemote();
-    if (res && res._error) showToast('⚠️ Niet gewist in Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet gewist in Supabase');
   }
   renderTeamOpstelling();
 }
@@ -1651,12 +1633,12 @@ function renderTeamOpstelling() {
     + '</div></div>';
 }
 async function teamOpstVerwijderFormatie(btn, id) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Verwijderen'; }, 3000); return; }
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(customFormaties().filter(f => f.id !== id)));
+  if (!tweedeTik(btn)) return;
+  saveCustomFormatiesLijst(customFormaties().filter(f => f.id !== id));
   if (localStorage.getItem('fcp_formatie') === id) saveFormatie('4222');
   if (supabaseReady) {
     const res = await deleteFormatieRemote(id);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet verwijderd uit Supabase');
   }
   renderTeamOpstelling();
 }
@@ -1667,7 +1649,7 @@ async function teamOpstVerwijderFormatie(btn, id) {
 // Bug (gemeld door gebruiker 2026-10-06): de basisopstelling uit Team →
 // Opstelling kwam nooit in een wedstrijd terecht. wedOpstCtx.getLineup() las
 // alleen wed_lineup, en openLiveTrainer()'s terugval `w.wed_lineup ||
-// fcp_lineup` sloeg nooit aan omdat syncFromSupabase() een lege wed_lineup
+// fcp_lineup` sloeg nooit aan omdat loadFromSupabase() een lege wed_lineup
 // altijd als `{}` (truthy) teruggeeft. Nu: heeft een nog niet gespeelde
 // wedstrijd geen eigen opstelling, dan wordt de basis erin GEKOPIEERD (keuze
 // gebruiker: kopie, geen live-koppeling — latere basiswijzigingen raken deze
@@ -1701,10 +1683,10 @@ async function zorgVoorStartOpstelling(wedId) {
   const { lineup, gekopieerd } = startOpstellingVoorWedstrijd(w, ls('fcp_lineup', '{}'), new Set(actieveSpelers().map(p => p.id)), positieIds);
   if (!gekopieerd) return;
   w.wed_lineup = lineup;
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     const res = await updateWedstrijd(wedId, { wed_lineup: JSON.stringify(lineup) });
-    if (res && res._error) showToast('⚠️ Basisopstelling niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Basisopstelling niet opgeslagen naar Supabase');
   }
   await legWedFormatieVast(wedId);
 }
@@ -1716,7 +1698,7 @@ function wedOpstCtx(wedId) {
   return {
     formatie() { const alle = alleFormatiesV2(); const w = wedstrijden().find(x => x.id === wedId); return alle[wedFormatieIdV2(w, alle)]; },
     getLineup() { const w = wedstrijden().find(x => x.id === wedId); return w.wed_lineup || {}; },
-    setLineup(l) { const lijst = wedstrijden(); const w = lijst.find(x => x.id === wedId); w.wed_lineup = l; localStorage.setItem('fcp_wed', JSON.stringify(lijst)); legWedFormatieVast(wedId); },
+    setLineup(l) { const lijst = wedstrijden(); const w = lijst.find(x => x.id === wedId); w.wed_lineup = l; saveWedstrijden(lijst); legWedFormatieVast(wedId); },
     herrender() { renderWedOpstelling(wedId); },
     // Spelers die voor déze wedstrijd afwezig zijn gemeld horen niet in de
     // basisopstelling-kiezer of wisselspelers-lijst te verschijnen — zelfde
@@ -1726,7 +1708,7 @@ function wedOpstCtx(wedId) {
     },
     async remoteSync(lineup) {
       const res = await updateWedstrijd(wedId, { wed_lineup: JSON.stringify(lineup) });
-      if (res && res._error) showToast('⚠️ Opstelling niet opgeslagen naar Supabase: ' + (res.message || res.status));
+      meldOpslagFout(res, 'Opstelling niet opgeslagen naar Supabase');
     },
   };
 }
@@ -1743,35 +1725,36 @@ function wedFormatieIdV2(w, alle) {
 // terugvallen: anders verandert een oude wedstrijd mee met een latere
 // wijziging van de teamstandaard. formatieId: expliciet (Live), anders wat
 // het opstellingsscherm toont.
-async function legWedFormatieVast(wedId, formatieId) {
+// opslaan: Live geeft updateWedstrijdLive mee, dat gaat bij slecht bereik via de wachtrij.
+async function legWedFormatieVast(wedId, formatieId, opslaan = updateWedstrijd) {
   const lijst = wedstrijden();
   const w = lijst.find(x => x.id === wedId);
   if (!w || w.formatie) return;
   w.formatie = formatieId || wedFormatieIdV2(w, formatiesVoorSpelvorm(alleFormatiesV2(), loadSpelvorm()));
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    const res = await updateWedstrijd(wedId, { formatie: w.formatie });
-    if (res && res._error) showToast('⚠️ Formatie niet opgeslagen naar Supabase: ' + (res.message || res.status));
+  saveWedstrijden(lijst);
+  if (supabaseReady) {
+    const res = await opslaan(wedId, { formatie: w.formatie });
+    meldOpslagFout(res, 'Formatie niet opgeslagen naar Supabase');
   }
 }
 async function wedOpstZetFormatie(wedId, formatieKey) {
   const lijst = wedstrijden();
   lijst.find(x => x.id === wedId).formatie = formatieKey;
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     const res = await updateWedstrijd(wedId, { formatie: formatieKey });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   renderWedOpstelling(wedId);
 }
 async function wedOpstWissen(btn, wedId) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Wissen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   const lijst = wedstrijden();
   lijst.find(x => x.id === wedId).wed_lineup = {};
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     const res = await updateWedstrijd(wedId, { wed_lineup: '{}' });
-    if (res && res._error) showToast('⚠️ Niet gewist in Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet gewist in Supabase');
   }
   renderWedOpstelling(wedId);
 }
@@ -1817,17 +1800,17 @@ function renderWedOpstelling(wedId) {
   toonScherm('wedstrijd-opstelling');
 }
 async function wedOpstVerwijderFormatie(btn, wedId, id) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Verwijderen'; }, 3000); return; }
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(customFormaties().filter(f => f.id !== id)));
+  if (!tweedeTik(btn)) return;
+  saveCustomFormatiesLijst(customFormaties().filter(f => f.id !== id));
   const lijst = wedstrijden();
   const w = lijst.find(x => x.id === wedId);
   const wasActief = w.formatie === id;
   if (wasActief) w.formatie = null;
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     let res = await deleteFormatieRemote(id);
     if ((!res || !res._error) && wasActief) res = await updateWedstrijd(wedId, { formatie: null });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   renderWedOpstelling(wedId);
 }
@@ -1988,9 +1971,9 @@ async function foOpslaan() {
   const idx = foBewerkId ? lijst.findIndex(f => f.id === foBewerkId) : -1;
   const isNieuw = idx < 0;
   const payload = {
-    id: foBewerkId || 'i' + Date.now() + Math.random().toString(36).slice(2, 6),
-    // Spelvorm volgt uit het aantal posities — zelfde conventie als FORMATIES_V2/
-    // app.js (spelvorm 4 = 4 posities zonder GK, spelvorm 11 = GK + 10, etc.),
+    id: foBewerkId || genId(),
+    // Spelvorm volgt uit het aantal posities — zelfde conventie als
+    // FORMATIES_BUILTIN in app.js (spelvorm 4 = 4 posities zonder GK, spelvorm 11 = GK + 10, etc.),
     // dus geen aparte spelvorm-keuze nodig. Was voorheen hardgecodeerd op 11 —
     // klopte toevallig omdat er nog geen niet-11 systemen waren om vanuit te starten.
     titel: naam, spelvorm: foPosities.length,
@@ -2001,18 +1984,18 @@ async function foOpslaan() {
   // toSbFormatie() 'm weglaat en de bestaande volgorde in Supabase niet wordt geraakt.
   if (isNieuw) payload.sortOrder = lijst.length;
   if (idx >= 0) lijst[idx] = payload; else lijst.push(payload);
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(lijst));
+  saveCustomFormatiesLijst(lijst);
   if (supabaseReady) {
     const res = isNieuw ? await createFormatie(payload) : await updateFormatie(payload.id, payload);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   if (foTerugCtx.type === 'wed') {
     const wedLijst = wedstrijden();
     wedLijst.find(x => x.id === foTerugCtx.wedId).formatie = payload.id;
-    localStorage.setItem('fcp_wed', JSON.stringify(wedLijst));
+    saveWedstrijden(wedLijst);
     if (supabaseReady) {
       const res = await updateWedstrijd(foTerugCtx.wedId, { formatie: payload.id });
-      if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+      meldOpslagFout(res);
     }
     renderWedOpstelling(foTerugCtx.wedId);
   } else if (foTerugCtx.type === 'instellingen') {
@@ -2135,10 +2118,10 @@ async function bewaarCategorieNaam(i) {
   const oud = cats[i];
   if (oud !== val) {
     cats[i] = val;
-    localStorage.setItem('fcp_cats', JSON.stringify(cats));
+    saveCategories(cats);
     const oef = oefeningenLijst();
     oef.forEach(o => { if (o.cat === oud) o.cat = val; });
-    localStorage.setItem('fcp_oef', JSON.stringify(oef));
+    saveCustomOef(oef);
     if (supabaseReady) {
       const { r1, r2 } = await renameCategorie(oud, val);
       if ((r1 && r1._error) || (r2 && r2._error)) showToast('⚠️ Niet volledig opgeslagen naar Supabase');
@@ -2154,10 +2137,10 @@ async function voegCategorieToe() {
   const cats = categorieen();
   if (cats.includes(val)) { inp.value = ''; return; }
   cats.push(val);
-  localStorage.setItem('fcp_cats', JSON.stringify(cats));
+  saveCategories(cats);
   if (supabaseReady) {
     const res = await createCategorie(val, cats.length);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   inp.value = '';
   renderCatSheet();
@@ -2167,10 +2150,10 @@ async function verwijderCategorie(i) {
   const naam = cats[i];
   if (gebruikteCategorieen().has(naam)) { showToast('⚠️ "' + naam + '" is nog in gebruik bij oefeningen — kan niet verwijderd worden.'); renderCatSheet(); return; }
   cats.splice(i, 1);
-  localStorage.setItem('fcp_cats', JSON.stringify(cats));
+  saveCategories(cats);
   if (supabaseReady) {
     const res = await deleteCategorieRemote(naam);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet verwijderd uit Supabase');
   }
   renderCatSheet();
 }
@@ -2179,7 +2162,7 @@ function verplaatsCategorie(i, dir) {
   const j = i + dir;
   if (j < 0 || j >= cats.length) return;
   [cats[i], cats[j]] = [cats[j], cats[i]];
-  localStorage.setItem('fcp_cats', JSON.stringify(cats));
+  saveCategories(cats);
   renderCatSheet();
   if (supabaseReady) {
     Promise.all(cats.map((naam, idx) => updateCategorieSortOrder(naam, idx))).then(resultaten => {
@@ -2224,7 +2207,7 @@ function redenenLijstRender(redenen, lijstElId, verplaatsFnNaam, verwijderFnNaam
 let redenenWachtrij = Promise.resolve();
 function redenenLijstBewaren(key, redenen) {
   localStorage.setItem(key, JSON.stringify(redenen));
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return true;
+  if (!supabaseReady) return true;
   const schrijf = key === 'fcp_abs_redenen' ? saveAbsRedenenRemote : saveWisselRedenenRemote;
   redenenWachtrij = redenenWachtrij.then(() => schrijf(redenen)).then(r => !(r && r._error))
     .catch(e => { console.error('Redenenlijst opslaan mislukt:', e); return false; });
@@ -2289,11 +2272,11 @@ async function bewaarAfwRedenNaam(i) {
     Object.values(aanw).forEach(perSpeler => {
       Object.values(perSpeler).forEach(rec => { if (rec && rec.reden === oud) rec.reden = val; });
     });
-    localStorage.setItem('fcp_aanw', JSON.stringify(aanw));
+    saveAanwezigheid(aanw);
     const wed = wedstrijden();
     wed.forEach(w => { afwezigLijst(w).forEach(a => { if (a && a.reden === oud) a.reden = val; }); });
-    localStorage.setItem('fcp_wed', JSON.stringify(wed));
-    if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+    saveWedstrijden(wed);
+    if (supabaseReady) {
       const fouten = await cascadeHernoemAfwezigheidsreden(oud, val);
       if (fouten) showToast('⚠️ Niet volledig opgeslagen naar Supabase');
     }
@@ -2338,7 +2321,7 @@ async function bewaarWisselRedenNaam(i) {
     // invoerveld open om opnieuw te proberen (sbWrite toont de melding).
     const nieuw = redenen.slice(); nieuw[i] = val;
     if (!(await redenenLijstBewaren('fcp_wissel_redenen', nieuw))) { localStorage.setItem('fcp_wissel_redenen', JSON.stringify(redenen)); return; }
-    if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+    if (supabaseReady) {
       const fouten = await cascadeHernoemWisselreden(oud, val);
       if (fouten) showToast('⚠️ Niet volledig opgeslagen naar Supabase');
     }
@@ -2377,11 +2360,11 @@ function renderFormatiesSheet() {
   ); }).join('');
 }
 async function instVerwijderFormatie(id) {
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(customFormaties().filter(f => f.id !== id)));
+  saveCustomFormatiesLijst(customFormaties().filter(f => f.id !== id));
   if (localStorage.getItem('fcp_formatie') === id) saveFormatie('4222');
   if (supabaseReady) {
     const res = await deleteFormatieRemote(id);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet verwijderd uit Supabase');
   }
   renderFormatiesSheet();
 }
@@ -2394,7 +2377,7 @@ function verplaatsFormatie(id, dir) {
   while (j >= 0 && j < lijst.length && lijst[j] && lijst[j].wedstrijd_id) j += dir;
   if (i < 0 || j < 0 || j >= lijst.length) return;
   [lijst[i], lijst[j]] = [lijst[j], lijst[i]];
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(lijst));
+  saveCustomFormatiesLijst(lijst);
   renderFormatiesSheet();
   if (supabaseReady) {
     Promise.all(lijst.map((f, idx) => updateFormatieSortOrder(f.id, idx))).then(resultaten => {
@@ -2436,7 +2419,6 @@ function openOefeningBewerken(id) {
     + '</div><div>'
     + '<div class="sec">Stappen</div><div id="ob-stappen"></div><button type="button" class="btn btn--ghost btn--sm" onclick="voegOefStapToe()">+ Stap</button>'
     + '</div></div>';
-  const stappenCont = document.getElementById('ob-stappen');
   ((o && o.stappen) || ['']).forEach(s => voegOefStapToe(s));
   toonScherm('oefening-bewerk');
 }
@@ -2454,7 +2436,7 @@ async function slaOefeningOp() {
   const stappen = [...document.querySelectorAll('#ob-stappen .input')].map(i => i.value.trim()).filter(Boolean);
   const formaties = [...document.querySelectorAll('#ob-systemen .chip')].filter(c => c.getAttribute('aria-pressed') === 'true').map(c => c.dataset.k);
   const oef = {
-    id: bewerkOefId || 'i' + Date.now() + Math.random().toString(36).slice(2,6),
+    id: bewerkOefId || genId(),
     title: naam, cat: document.getElementById('ob-cat').value,
     spelers: document.getElementById('ob-spelers').value.trim(),
     desc: document.getElementById('ob-desc').value.trim(), beschrijving: document.getElementById('ob-desc').value.trim(),
@@ -2465,22 +2447,22 @@ async function slaOefeningOp() {
   const idx = lijst.findIndex(x => x.id === oef.id);
   const isNieuw = idx < 0;
   if (idx >= 0) lijst[idx] = oef; else lijst.push(oef);
-  localStorage.setItem('fcp_oef', JSON.stringify(lijst));
+  saveCustomOef(lijst);
   if (supabaseReady) {
     const res = isNieuw ? await createOefening(oef) : await updateOefening(oef.id, oef);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   setTeamTab('oefeningen');
   toonScherm('team');
 }
 async function verwijderOefening(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Oefening verwijderen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   const id = bewerkOefId;
   const lijst = oefeningenLijst().filter(x => x.id !== id);
-  localStorage.setItem('fcp_oef', JSON.stringify(lijst));
+  saveCustomOef(lijst);
   if (supabaseReady) {
     const res = await deleteOefeningRemote(id);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet verwijderd uit Supabase');
   }
   setTeamTab('oefeningen');
   toonScherm('team');
@@ -2684,7 +2666,7 @@ let wedSpelersRijen = null; // { wedstrijdId, rijen } — bewaard zodat wisselen
 async function renderWedstrijdSpelersV2(w) {
   wedSpelersRijen = null;
   let alleWissels = [], eindeMomenten = {}, allePositieWissels = [], alleFormatieWissels = [];
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     [alleWissels, eindeMomenten, allePositieWissels, alleFormatieWissels] = await Promise.all([haalAlleWissels(), haalAlleEindeMomenten(), haalAllePositieWissels(), haalAlleFormatieWissels()]);
     await Promise.all([...new Set(alleFormatieWissels.filter(fw => fw.wedstrijd_id === w.id).map(fw => fw.formatie_id))].map(zorgVoorFormatieLokaal));
   }
@@ -2772,7 +2754,7 @@ async function renderSpelerWedstrijdenV2(spelerId) {
   }
   const typeLabel = t => t === 'competitie' ? 'Competitie' : t === 'beker' ? 'Beker' : 'Oefen';
   let alleWissels = [], eindeMomenten = {}, allePositieWissels = [], alleKaarten = [], alleFormatieWissels = [];
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     [alleWissels, eindeMomenten, allePositieWissels, alleKaarten, alleFormatieWissels] = await Promise.all([haalAlleWissels(), haalAlleEindeMomenten(), haalAllePositieWissels(), haalAlleKaarten(), haalAlleFormatieWissels()]);
     await Promise.all([...new Set(alleFormatieWissels.map(fw => fw.formatie_id))].map(zorgVoorFormatieLokaal));
   }
@@ -2859,7 +2841,7 @@ async function renderVergelijkingV2(spelerId) {
     + '<div style="display:flex;gap:10px;margin-bottom:8px"><div style="width:112px;flex-shrink:0"></div>'
     + '<div style="flex:1;display:flex;justify-content:space-between;padding:0 5px;font-size:9px;font-weight:600;color:var(--ink3)">' + NIVEAU_TICKS.map(([naam]) => '<span>' + naam + '</span>').join('') + '</div>'
     + '<div style="' + PIJL_KOLOM + ';font-size:9px;font-weight:700"><span class="src-speler" style="' + PIJL_SLOT + '" title="Speler">S</span><span class="src-trainer" style="' + PIJL_SLOT + '" title="Trainer">T</span></div></div>';
-  Object.entries(FORM_SKILLS_V2).forEach(([cat, skills]) => {
+  Object.entries(FORM_SKILLS).forEach(([cat, skills]) => {
     html += '<div style="font-size:11px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.06em;margin:10px 0 6px">' + cat + '</div>';
     skills.forEach(sk => {
       const sv = sSkills[sk] ? SKILL_NIVEAU_PCT_V2[sSkills[sk]] : null;
@@ -2904,7 +2886,7 @@ function openStatusSheet(spelerId) {
   const wordtArchiveren = (p.status || 'actief') !== 'gearchiveerd';
   document.getElementById('ss-titel').textContent = wordtArchiveren ? 'Archiveren' : 'Weer actief maken';
   document.getElementById('ss-datum-label').textContent = wordtArchiveren ? 'Datum uit team' : 'Datum weer actief';
-  document.getElementById('ss-datum').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('ss-datum').value = isoVan(new Date());
   document.getElementById('ss-reden').value = '';
   document.getElementById('ss-reden-veld').style.display = wordtArchiveren ? '' : 'none';
   document.getElementById('ss-bevestig').textContent = wordtArchiveren ? 'Archiveren' : 'Weer actief maken';
@@ -2915,16 +2897,16 @@ async function bevestigStatus() {
   const p = spelers().find(x => x.id === statusSheetSpelerId);
   if (!p) { closeStatusSheet(); return; }
   const wordtArchiveren = (p.status || 'actief') !== 'gearchiveerd';
-  const datum = document.getElementById('ss-datum').value || new Date().toISOString().slice(0, 10);
+  const datum = document.getElementById('ss-datum').value || isoVan(new Date());
   const reden = wordtArchiveren ? document.getElementById('ss-reden').value.trim() : '';
   p.status = wordtArchiveren ? 'gearchiveerd' : 'actief';
   p.status_datum = datum;
   p.status_reden = reden;
-  localStorage.setItem('fcp_players', JSON.stringify(spelers().map(x => x.id === p.id ? p : x)));
+  savePlayers(spelers().map(x => x.id === p.id ? p : x));
   closeStatusSheet();
   if (supabaseReady) {
     const res = await updatePlayer(p.id, { status: p.status, status_datum: p.status_datum, status_reden: p.status_reden });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   openSpelerBewerken(p.id);
 }
@@ -2987,7 +2969,7 @@ async function renderSpelerPeriodesV2(spelerId) {
   const el = document.getElementById('sb-periodes');
   if (!el) return;
   const periodes = await haalAfwezigheidsperiodes(spelerId);
-  const fmt = iso => { const d = new Date(iso); return d.getDate() + ' ' + MAAND_KORT[d.getMonth()]; };
+  const fmt = formatDatumShort;
   el.innerHTML = periodes.length
     ? periodes.map(pd => '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:13px"><span>' + fmt(pd.van) + ' – ' + fmt(pd.tot) + (pd.reden ? ' · ' + esc(pd.reden) : '') + '</span><button class="btn btn--ghost btn--sm" style="padding:0 8px" onclick="verwijderPeriodeV2(\'' + pd.id + '\',\'' + spelerId + '\')" aria-label="Verwijderen">✕</button></div>').join('')
     : '<div style="font-size:12.5px;color:var(--ink3)">Geen periodes geregistreerd.</div>';
@@ -3017,7 +2999,7 @@ async function slaPeriodeOp() {
 }
 async function verwijderPeriodeV2(id, spelerId) {
   const res = await verwijderAfwezigheidsperiode(id);
-  if (res && res._error) { showToast('⚠️ Verwijderen mislukt: ' + (res.message || res.status)); return; }
+  if (meldOpslagFout(res, 'Verwijderen mislukt')) return;
   renderSpelerPeriodesV2(spelerId);
 }
 // Contactgegevens (mobiel/geboortedatum) — al langer door speler/ouder ingevuld via
@@ -3054,28 +3036,28 @@ async function slaSpelerOp() {
     p.opmerkingen = document.getElementById('sb-opmerkingen').value;
     p.ontwikkeling = document.getElementById('sb-ontwikkeling').value;
   } else {
-    p = { id: 'i' + Date.now() + Math.random().toString(36).slice(2,6), naam, omschrijving:'', posities:[], opmerkingen:'', ontwikkeling:'' };
+    p = { id: genId(), naam, omschrijving:'', posities:[], opmerkingen:'', ontwikkeling:'' };
     lijst.push(p);
   }
-  localStorage.setItem('fcp_players', JSON.stringify(lijst));
+  savePlayers(lijst);
   if (supabaseReady) {
     const res = isNieuw ? await createPlayer(p) : await updatePlayer(p.id, { naam:p.naam, omschrijving:p.omschrijving, posities:p.posities, opmerkingen:p.opmerkingen, ontwikkeling:p.ontwikkeling });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   setTeamTab('spelers');
   toonScherm('team');
 }
 async function verwijderSpeler(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Speler verwijderen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   const id = bewerkSpelerId;
-  localStorage.setItem('fcp_players', JSON.stringify(spelers().filter(x => x.id !== id)));
+  savePlayers(spelers().filter(x => x.id !== id));
   const lineup = ls('fcp_lineup', '{}');
   const geraaktePos = Object.keys(lineup).filter(pos => lineup[pos] === id);
   geraaktePos.forEach(pos => delete lineup[pos]);
-  localStorage.setItem('fcp_lineup', JSON.stringify(lineup));
+  saveLineup(lineup);
   if (supabaseReady) {
     const res = await deletePlayerRemote(id);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet verwijderd uit Supabase');
     for (const pos of geraaktePos) await assignLineupPositie(pos, null);
   }
   setTeamTab('spelers');
@@ -3105,7 +3087,7 @@ async function deelFormulierV2(spelerId) {
   // actueel oogt, dus dit overzicht staat hier als geheugensteun voor de
   // trainer, direct naast de deel-actie (gebruiker 2026-09-11).
   const periodes = await haalAfwezigheidsperiodes(spelerId);
-  const fmt = iso => { const d = new Date(iso); return d.getDate() + ' ' + MAAND_KORT[d.getMonth()]; };
+  const fmt = formatDatumShort;
   const historieHtml = periodes.length
     ? '<div style="font-size:12px;color:var(--ink3);margin-top:10px">Bekende eerdere afwezigheid: ' + periodes.map(pd => fmt(pd.van) + '–' + fmt(pd.tot) + (pd.reden ? ' (' + esc(pd.reden) + ')' : '')).join(', ') + '</div>'
     : '';
@@ -3117,9 +3099,9 @@ async function deelFormulierV2(spelerId) {
   };
 }
 async function wisFormulierV2(btn, spelerId) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Wis data'; }, 3000); return; }
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    await sbFetch('speler_beoordelingen?speler_id=eq.' + spelerId, 'DELETE');
+  if (!tweedeTik(btn)) return;
+  if (supabaseReady) {
+    if (meldOpslagFout(await deleteSpelerBeoordelingen(spelerId), 'Niet gewist in Supabase')) return;
   }
   delete beoordelingCacheV2[spelerId];
   openSpelerBewerken(spelerId);
@@ -3147,18 +3129,18 @@ function closeTrainerBeoordelingSheet() { document.getElementById('sheet-tbeoord
 function tbKiesNiveau(skill, niveau) { tbKeuzes[skill] = niveau; renderTbSheet(); }
 function renderTbSheet() {
   let html = '';
-  Object.entries(FORM_SKILLS_V2).forEach(([cat, skills]) => {
+  Object.entries(FORM_SKILLS).forEach(([cat, skills]) => {
     html += '<div style="font-size:11px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.06em;margin:14px 0 8px">' + cat + '</div>';
     skills.forEach(sk => {
       html += '<div style="margin-bottom:14px"><div style="font-size:13.5px;font-weight:600;margin-bottom:6px">' + sk + '</div><div style="display:flex;flex-wrap:wrap;gap:6px">'
-        + SKILL_OPTIES_V2.map(niv => '<button type="button" class="chip" aria-pressed="' + (tbKeuzes[sk] === niv) + '" onclick="tbKiesNiveau(\'' + sk + '\',\'' + niv + '\')">' + niv + '</button>').join('')
+        + SKILL_OPTIES.map(niv => '<button type="button" class="chip" aria-pressed="' + (tbKeuzes[sk] === niv) + '" onclick="tbKiesNiveau(\'' + sk + '\',\'' + niv + '\')">' + niv + '</button>').join('')
         + '</div></div>';
     });
   });
   document.getElementById('tb-content').innerHTML = html;
 }
 async function slaTrainerBeoordelingOp(btn) {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) {
+  if (!supabaseReady) {
     if (btn) { const orig = btn.textContent; btn.textContent = 'Geen Supabase-koppeling'; setTimeout(() => { if (btn.isConnected) btn.textContent = orig; }, 2000); }
     return;
   }
@@ -3197,7 +3179,7 @@ async function gsIntrekken(btn, id) {
   }
   btn.disabled = true;
   const res = await intrekkenTrainerBeoordeling(id);
-  if (res && res._error) { showToast('⚠️ Niet ingetrokken: ' + (res.message || res.status)); btn.disabled = false; return; }
+  if (meldOpslagFout(res, 'Niet ingetrokken')) { btn.disabled = false; return; }
   delete beoordelingCacheV2[gsSpelerId];
   renderGsSheet(document.getElementById('gs-vaardigheid-select').value);
 }
@@ -3217,7 +3199,7 @@ async function renderGsSheet(vaardigheid) {
     document.getElementById('gs-content').innerHTML = '<div style="font-size:13px;color:var(--ink3)">Nog geen beoordelingen.</div>';
     return;
   }
-  const volgorde = Object.values(FORM_SKILLS_V2).flat();
+  const volgorde = Object.values(FORM_SKILLS).flat();
   const gesorteerd = volgorde.filter(s => alleSkills.has(s));
   select.innerHTML = gesorteerd.map(s => '<option value="' + esc(s) + '">' + esc(s) + '</option>').join('');
   if (vaardigheid && gesorteerd.includes(vaardigheid)) select.value = vaardigheid;
@@ -3277,7 +3259,7 @@ let huidigTrainingWi = null, huidigTrainingSi = null;
 // altijd, ongeacht wat een periode zegt. Schrijft net als slaAfwezigOp() de
 // volledige rijenset voor deze training-key opnieuw weg.
 async function checkPeriodeAfwezigTraining(nk, isoDate) {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return;
+  if (!supabaseReady) return;
   const periodes = await haalAfwezigheidsperiodesInclFormulier();
   if (!periodes.length) return;
   const aanw = aanwAlles();
@@ -3289,7 +3271,7 @@ async function checkPeriodeAfwezigTraining(nk, isoDate) {
     if (match) { aanw[nk][p.id] = { afwezig: true, reden: match.reden || 'Vakantie' }; gewijzigd = true; }
   });
   if (!gewijzigd) return;
-  localStorage.setItem('fcp_aanw', JSON.stringify(aanw));
+  saveAanwezigheid(aanw);
   await saveAanwezigheidRemote(nk, spelers(), aanw[nk]);
 }
 async function openTrainingSessie(wi, si) {
@@ -3384,7 +3366,7 @@ async function verwijderAfwezig(pid) {
   const nk = nkVan(huidigTrainingWi, huidigTrainingSi);
   const aanw = aanwAlles();
   if (aanw[nk] && aanw[nk][pid]) aanw[nk][pid] = { afwezig: false, reden: '' };
-  localStorage.setItem('fcp_aanw', JSON.stringify(aanw));
+  saveAanwezigheid(aanw);
   if (supabaseReady) {
     const ok = await saveAanwezigheidRemote(nk, spelers(), aanw[nk] || {});
     if (!ok) showToast('⚠️ Niet opgeslagen naar Supabase');
@@ -3411,7 +3393,7 @@ async function slaAfwezigOp() {
   const aanw = aanwAlles();
   aanw[nk] = aanw[nk] || {};
   aanw[nk][pid] = { afwezig: true, reden };
-  localStorage.setItem('fcp_aanw', JSON.stringify(aanw));
+  saveAanwezigheid(aanw);
   if (supabaseReady) {
     const ok = await saveAanwezigheidRemote(nk, spelers(), aanw[nk]);
     if (!ok) showToast('⚠️ Niet opgeslagen naar Supabase');
@@ -3437,12 +3419,12 @@ async function voegExtraTrainingToe() {
   const weken = customWeken();
   const wk = weken[huidigTrainingWi];
   const volgorde = wk.sessies.length;
-  const sessie = { id: nieuwTrainingId(), dag: naam, blokken: [] };
+  const sessie = { id: genId(), dag: naam, blokken: [] };
   wk.sessies.push(sessie);
   saveCustomWeken(weken);
   if (supabaseReady) {
     const res = await createTrainingSessie(wk.id, sessie, volgorde);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   huidigTrainingSi = weken[huidigTrainingWi].sessies.length - 1;
   renderTrainingSessie();
@@ -3452,21 +3434,21 @@ async function kopieerTrainingWeek() {
   const weken = customWeken();
   const wk = weken[huidigTrainingWi];
   const nieuw = {
-    id: nieuwTrainingId(), focus: wk.focus,
+    id: genId(), focus: wk.focus,
     isoDate: isoVan(new Date(new Date(wk.isoDate).getTime() + 7 * 86400000)),
-    sessies: wk.sessies.map(s => ({ id: nieuwTrainingId(), dag: s.dag, blokken: JSON.parse(JSON.stringify(s.blokken || [])) })),
+    sessies: wk.sessies.map(s => ({ id: genId(), dag: s.dag, blokken: JSON.parse(JSON.stringify(s.blokken || [])) })),
   };
   nieuw.weekNr = getISOWeekV2(new Date(nieuw.isoDate));
   weken.push(nieuw);
   saveCustomWeken(weken);
   if (supabaseReady) {
     const res = await createTrainingWeek(nieuw);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   openTrainingSessie(weken.length - 1, 0);
 }
 async function verwijderTrainingWeek(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Hele week verwijderen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   if (!huidigeTrainingSessie()) return;
   const weken = customWeken();
   const weekId = weken[huidigTrainingWi].id;
@@ -3475,7 +3457,7 @@ async function verwijderTrainingWeek(btn) {
   if (supabaseReady && weekId) {
     // ON DELETE CASCADE op training_sessies.week_id ruimt de sessies vanzelf op.
     const res = await deleteTrainingWeek(weekId);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Niet verwijderd uit Supabase');
   }
   toonScherm('agenda');
 }
@@ -3522,14 +3504,14 @@ async function slaTrainingBewerkOp() {
   saveCustomWeken(weken);
   if (supabaseReady && s.id) {
     const res = await updateTrainingSessie(s.id, { dag: s.dag, blokken: s.blokken });
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   const notes = sessionNotes();
   notes[nk] = document.getElementById('trb-notitie').value;
   saveSessionNotes(notes);
   if (supabaseReady) {
     const res = await saveTrainingNoteRemote(nk, notes[nk]);
-    if (res && res._error) showToast('⚠️ Notitie niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Notitie niet opgeslagen naar Supabase');
   }
   hervatTrainingSessie();
 }
@@ -3538,7 +3520,7 @@ async function verwijderTrainingSessie(btn) {
   const weken = customWeken();
   const wk = weken[huidigTrainingWi];
   if (wk.sessies.length <= 1) { btn.textContent = 'Minstens 1 training per week nodig'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Training verwijderen'; }, 3000); return; }
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Training verwijderen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   const si = huidigTrainingSi;
   const sessieId = wk.sessies[si].id;
   wk.sessies.splice(si, 1);
@@ -3547,13 +3529,12 @@ async function verwijderTrainingSessie(btn) {
   // blijven gewoon bij hun eigen aanwezigheid/notities horen, ongeacht hun
   // nieuwe positie in de lijst. Geen schuif-workaround meer nodig.
   if (sessieId) {
-    const aanw = aanwAlles(); delete aanw[sessieId]; localStorage.setItem('fcp_aanw', JSON.stringify(aanw));
+    const aanw = aanwAlles(); delete aanw[sessieId]; saveAanwezigheid(aanw);
     const notes = sessionNotes(); delete notes[sessieId]; saveSessionNotes(notes);
     if (supabaseReady) {
       const res = await deleteTrainingSessie(sessieId);
-      if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
-      await sbFetch('aanwezigheid?training_key=eq.' + encodeURIComponent(sessieId), 'DELETE');
-      await sbFetch('session_notes?note_key=eq.' + encodeURIComponent('training-note:' + sessieId), 'DELETE');
+      meldOpslagFout(res, 'Niet verwijderd uit Supabase');
+      await deleteTrainingGegevens(sessieId);
     }
   }
   toonScherm('agenda');
@@ -3644,15 +3625,12 @@ async function slaBlokNieuweOefOp() {
   const tip = document.getElementById('bn-tip').value.trim();
   const url = document.getElementById('bn-url').value.trim();
   const lijst = oefeningenLijst();
-  const oef = { id: 'i' + Date.now() + Math.random().toString(36).slice(2, 6), title: naam, cat, spelers: '', desc: '', beschrijving: '', tip, url, stappen: [], formaties: [] };
+  const oef = { id: genId(), title: naam, cat, spelers: '', desc: '', beschrijving: '', tip, url, stappen: [], formaties: [] };
   lijst.push(oef);
-  localStorage.setItem('fcp_oef', JSON.stringify(lijst));
+  saveCustomOef(lijst);
   if (supabaseReady) {
-    // createOefeningQuick (met herhaalpogingen via sbWrite) i.p.v. createOefening — dit is
-    // hetzelfde bewuste verschil dat app.js al kent tussen de twee plekken waar een oefening
-    // kan ontstaan (zie toelichting bij createOefeningQuick in app.js).
-    const res = await createOefeningQuick(oef);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    const res = await createOefening(oef);
+    meldOpslagFout(res);
   }
   closeBlokNieuweOef();
   blokKiesCtx.voegToe({ t: '', cat, n: naam, tip, url });
@@ -3695,19 +3673,19 @@ async function slaTrainingWeekNieuwOp() {
   if (!isoDate) { toonVeldFout('twn-datum', 'Kies een datum.'); return; }
   const weken = customWeken();
   const nieuw = {
-    id: nieuwTrainingId(),
+    id: genId(),
     focus: document.getElementById('twn-focus').value.trim(),
     isoDate, weekNr: getISOWeekV2(new Date(isoDate)),
     sessies: [
-      { id: nieuwTrainingId(), dag: document.getElementById('twn-naam1').value.trim() || 'Training 1', blokken: twnBlokken1 },
-      { id: nieuwTrainingId(), dag: document.getElementById('twn-naam2').value.trim() || 'Training 2', blokken: twnBlokken2 },
+      { id: genId(), dag: document.getElementById('twn-naam1').value.trim() || 'Training 1', blokken: twnBlokken1 },
+      { id: genId(), dag: document.getElementById('twn-naam2').value.trim() || 'Training 2', blokken: twnBlokken2 },
     ],
   };
   weken.push(nieuw);
   saveCustomWeken(weken);
   if (supabaseReady) {
     const res = await createTrainingWeek(nieuw);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   toonScherm('agenda');
 }
@@ -3780,7 +3758,7 @@ async function renderWbKaarten() {
   if (!el || !huidigWedstrijdId) return;
   const sp = spelers();
   let kaarten = [];
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const alle = await haalAlleKaarten();
     kaarten = alle.filter(k => k.wedstrijd_id === huidigWedstrijdId);
   }
@@ -3802,14 +3780,14 @@ async function wbVoegKaartToe() {
   const type = document.getElementById('wb-kaart-type').value;
   const helft = document.getElementById('wb-kaart-helft').value || null;
   if (!spelerId || !huidigWedstrijdId) return;
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const res = await registreerKaart(huidigWedstrijdId, spelerId, type, helft, null);
     if (!res) { showToast('⚠️ Kaart niet opgeslagen naar Supabase'); return; }
   }
   renderWbKaarten();
 }
 async function wbVerwijderKaart(id) {
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const res = await verwijderKaart(id);
     if (res && res._error) { showToast('⚠️ Niet verwijderd uit Supabase'); return; }
   }
@@ -3860,7 +3838,7 @@ async function slaWedstrijdOp(naOpslaan) {
     if (inp.value !== '') ratings[inp.dataset.pid] = +inp.value; else delete ratings[inp.dataset.pid];
   });
   const w = {
-    id: huidigWedstrijdId || 'i' + Date.now() + Math.random().toString(36).slice(2,6),
+    id: huidigWedstrijdId || genId(),
     tegenstander, isoDate,
     datum: d ? String(d.getDate()).padStart(2,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+d.getFullYear() : '',
     starttijd: document.getElementById('wb-tijd').value,
@@ -3879,7 +3857,7 @@ async function slaWedstrijdOp(naOpslaan) {
   const idx = lijst.findIndex(x => x.id === w.id);
   const volledig = bestaand ? { ...bestaand, ...w } : { ...w };
   if (idx >= 0) lijst[idx] = volledig; else lijst.push(volledig);
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   huidigWedstrijdId = volledig.id;
   if (supabaseReady) {
     const velden = {
@@ -3895,19 +3873,18 @@ async function slaWedstrijdOp(naOpslaan) {
     // ook echt door te zetten.
     let res = bestaand ? null : await createWedstrijd(volledig);
     if (!res || !res._error) res = await updateWedstrijd(volledig.id, velden);
-    if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+    meldOpslagFout(res);
   }
   (naOpslaan || toonWedstrijd)(volledig.id);
 }
 async function verwijderWedstrijd(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Wedstrijd verwijderen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   const id = huidigWedstrijdId;
   const lijst = wedstrijden().filter(x => x.id !== id);
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
+  saveWedstrijden(lijst);
   if (supabaseReady) {
     const res = await deleteWedstrijdRemote(id);
-    if (res && res._error) showToast('⚠️ Niet verwijderd uit Supabase: ' + (res.message || res.status));
-    else deleteLiveWedstrijd(id);
+    if (!meldOpslagFout(res, 'Niet verwijderd uit Supabase')) deleteLiveWedstrijd(id);
   }
   toonScherm('agenda');
 }
@@ -3937,6 +3914,12 @@ function ltStartTick() {
     if (klok) klok.textContent = liveState.minuut + "'";
   }, 15000);
 }
+// Laatste stand van Live op dit apparaat, voor als er bij het openen geen bereik is.
+const LIVE_STAND_SLEUTEL = 'fcp_live_stand';
+function notitiesUitRij(rijen) {
+  try { const l = JSON.parse((rijen[0] && rijen[0].content) || '[]'); return Array.isArray(l) ? l : []; }
+  catch (e) { console.error('Notities onleesbaar', e); return []; }
+}
 async function openLiveTrainer(id) {
   if (!id) return;
   if (!wedstrijden().find(x => x.id === id)) return;
@@ -3955,17 +3938,26 @@ async function openLiveTrainer(id) {
   // al actief live was). Een pauze wordt sinds 2026-10-04 ook
   // gepusht (pauze_1e/pauze_2e, helft_start=null), dus de klok staat hier dan
   // ook stil op de juiste minuut.
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     // Notities herstellen — deze stonden tot 2026-09-12 alleen in liveState en
     // gingen dus verloren bij elke refresh of nieuwe opening van Live (gemeld
     // door gebruiker). Los van de live-status hierboven, dus buiten die check.
-    const notitiesRes = await sbFetch('session_notes?select=content&note_key=eq.live_notities_' + id);
-    const notitiesRaw = notitiesRes && notitiesRes[0] && notitiesRes[0].content;
-    if (notitiesRaw) {
-      try { liveState.notities = JSON.parse(notitiesRaw); } catch(e) {}
-    }
+    const notitiesRes = await haalLiveNotities(id);
     const remote = await haalLiveStatus(id);
-    if (remote) {
+    const opgehaald = Array.isArray(notitiesRes) && !(remote && remote._error);
+    const bewaard = ls(LIVE_STAND_SLEUTEL, '{}');
+    if (bewaard.wedstrijdId === id && (!opgehaald || liveWachtrijAantal())) {
+      // Geen bereik, of dit apparaat heeft nog acties klaarstaan: de stand van dit apparaat is
+      // dan de nieuwste. Zonder dit begon Live na herladen langs de lijn weer op 0-0.
+      liveState = bewaard;
+      if (['live_1e', 'live_2e'].includes(liveState.status)) ltStartTick();
+    } else if (!opgehaald) {
+      liveState.notitiesOnbekend = true; // zie ltSyncNotities()
+      showToast('⚠️ Geen verbinding: de stand van Live kon niet worden opgehaald', 6000);
+    } else {
+      liveState.notities = notitiesUitRij(notitiesRes);
+    }
+    if (remote && opgehaald && liveState !== bewaard) {
       if (remote.score_eigen != null) liveState.scoreEigen = remote.score_eigen;
       if (remote.score_tegen != null) liveState.scoreTegen = remote.score_tegen;
       // Actuele opstelling/formatie rechtstreeks uit live_wedstrijden.lineup_ids
@@ -4008,7 +4000,7 @@ async function openLiveTrainer(id) {
   }
   toonScherm('live-trainer');
   renderLiveTrainer();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     await syncLiveWedstrijd(w, spelers()); // garandeert dat er een publieke rij bestaat om naar te pushen
   }
 }
@@ -4024,7 +4016,7 @@ async function openLiveTrainer(id) {
 const formatieNietGevonden = new Set(); // niet bij elke weergave opnieuw vragen
 async function zorgVoorFormatieLokaal(id) {
   if (!id || alleFormatiesV2()[id] || formatieNietGevonden.has(id)) return;
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return;
+  if (!supabaseReady) return;
   const res = await sbFetch('custom_formaties?select=*&id=eq.' + encodeURIComponent(id));
   if (Array.isArray(res) && !res[0]) formatieNietGevonden.add(id); // bij netwerkfout later opnieuw
   if (!Array.isArray(res) || !res[0]) return;
@@ -4033,7 +4025,7 @@ async function zorgVoorFormatieLokaal(id) {
   const f = { ...res[0], posities };
   const lijst = customFormaties().filter(x => x && x.id !== f.id);
   lijst.push(f);
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(lijst));
+  saveCustomFormatiesLijst(lijst);
 }
 function liveActief() {
   if (liveState) return true;
@@ -4062,6 +4054,9 @@ async function ltStartHelft(helft) {
   liveState.status = helft === 1 ? 'live_1e' : 'live_2e';
   liveState.klok = liveKlokStart(helft === 1 ? 0 : liveState.minsPerHelft, Date.now());
   if (helft === 2) liveState.notities.unshift({ id: Date.now(), tekst: 'Rust afgelopen — 2e helft gestart', minuut: liveState.minsPerHelft, gedeeld: false });
+  // Eerst de klok laten lopen en tonen; opslaan kan bij slecht bereik even duren.
+  ltStartTick();
+  renderLiveTrainer();
   if (helft === 2) await ltSyncNotities();
   if (helft === 1) {
     // Startopstelling + helftlengte vastleggen op de wedstrijd zelf — dit
@@ -4076,7 +4071,6 @@ async function ltStartHelft(helft) {
     w.startLineup = { ...liveState.lineup };
     w.minsPerHelft = liveState.minsPerHelft;
     w.startFormatie = w.formatie || localStorage.getItem('fcp_formatie') || '4222';
-    w.wissels = w.wissels || [];
     // wed_lineup (wél gesynchroniseerd, normaal gezet via "Opstelling voor
     // deze wedstrijd" vóór de wedstrijd) hier bewust ook overschrijven met de
     // definitieve aftrap-opstelling — vangt laatste-moment-wissels die
@@ -4086,11 +4080,11 @@ async function ltStartHelft(helft) {
     // echt de juiste elf te zien krijgt. Gemeld door gebruiker 2026-09-11
     // (mogelijk 2 telefoons tegelijk morgen).
     w.wed_lineup = { ...liveState.lineup };
-    localStorage.setItem('fcp_wed', JSON.stringify(lijst));
-    await legWedFormatieVast(liveState.wedstrijdId, liveState.formatieId);
-    if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+    saveWedstrijden(lijst);
+    await legWedFormatieVast(liveState.wedstrijdId, liveState.formatieId, updateWedstrijdLive);
+    if (supabaseReady) {
       const res = await updateWedstrijdLive(liveState.wedstrijdId, { wed_lineup: JSON.stringify(liveState.lineup) }, 'Basisopstelling vastleggen');
-      if (res && res._error) showToast('⚠️ Opstelling niet gesynchroniseerd: ' + (res.message || res.status));
+      meldOpslagFout(res, 'Opstelling niet gesynchroniseerd');
       // wed_lineup hierboven is en blijft de vaste aftrap-opstelling (wordt na
       // dit moment nooit meer overschreven, ook niet door een wissel of
       // formatiewissel — gebruiker 2026-09-13). live_wedstrijden.lineup_ids
@@ -4099,9 +4093,7 @@ async function ltStartHelft(helft) {
       await syncActueleLiveOpstelling(liveState.wedstrijdId, liveState.formatieId, liveState.lineup, spelers());
     }
   }
-  ltStartTick();
-  renderLiveTrainer();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const remote = liveKlokNaarRemote(liveState.klok);
     await setLiveStatus(liveState.wedstrijdId, helft === 1 ? 'live_1e' : 'live_2e', remote.helft_start, remote.minuut_offset, liveState.scoreEigen, liveState.scoreTegen);
     await pushLiveUpdate(liveState.wedstrijdId, helft === 1 ? 'start_1e' : 'start_2e', '', liveState.scoreEigen, liveState.scoreTegen, remote.minuut_offset);
@@ -4123,10 +4115,10 @@ async function ltTogglePauze() {
   renderLiveTrainer();
   // Pauze ook naar de publieke pagina — anders liep de klok daar gewoon door.
   // Bewust geen live_updates-regel: het verloop blijft voor ouders rustig.
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const remote = liveKlokNaarRemote(liveState.klok);
     const res = await setLiveStatus(liveState.wedstrijdId, volgende, remote.helft_start, remote.minuut_offset);
-    if (res && res._error) showToast('⚠️ Pauze niet doorgegeven aan publieke pagina: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Pauze niet doorgegeven aan publieke pagina');
   }
 }
 async function ltZetRust() {
@@ -4134,7 +4126,7 @@ async function ltZetRust() {
   liveState.status = 'rust';
   ltStopTick();
   renderLiveTrainer();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     await setLiveStatus(liveState.wedstrijdId, 'rust', null, liveState.minsPerHelft, liveState.scoreEigen, liveState.scoreTegen);
     await pushLiveUpdate(liveState.wedstrijdId, 'rust', '', liveState.scoreEigen, liveState.scoreTegen, liveState.minsPerHelft);
   }
@@ -4149,13 +4141,13 @@ async function ltEinde(bevestigd) {
   // de wedstrijd elders in de app ten onrechte als "nog te spelen" staan.
   const lijst = wedstrijden();
   const w = lijst.find(x => x.id === liveState.wedstrijdId);
-  if (w) { w.gespeeld = true; w.score_eigen = liveState.scoreEigen; w.score_tegen = liveState.scoreTegen; localStorage.setItem('fcp_wed', JSON.stringify(lijst)); }
+  if (w) { w.gespeeld = true; w.score_eigen = liveState.scoreEigen; w.score_tegen = liveState.scoreTegen; saveWedstrijden(lijst); }
   renderLiveTrainer();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const eindMinuut = liveState.minsPerHelft * 2;
     if (w) {
       const res = await updateWedstrijdLive(w.id, { gespeeld: true, score_eigen: w.score_eigen, score_tegen: w.score_tegen }, 'Eindstand opslaan');
-      if (res && res._error) showToast('⚠️ Niet opgeslagen naar Supabase: ' + (res.message || res.status));
+      meldOpslagFout(res);
     }
     await setLiveStatus(liveState.wedstrijdId, 'ft', null, eindMinuut, liveState.scoreEigen, liveState.scoreTegen);
     await pushLiveUpdate(liveState.wedstrijdId, 'einde', '', liveState.scoreEigen, liveState.scoreTegen, eindMinuut);
@@ -4165,7 +4157,7 @@ async function ltStap(veld, delta) {
   if (!liveActief()) return;
   liveState[veld] = Math.max(0, liveState[veld] + delta);
   renderLiveTrainer();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     await pushLiveScore(liveState.wedstrijdId, liveState.scoreEigen, liveState.scoreTegen);
   }
   // Bij een +1 een pop-up voor wie scoort/assist (eigen team) of of het een
@@ -4212,6 +4204,22 @@ function openDoelpuntEigenSheet() {
 // Structurele doelpuntregistratie (kant/helft/minuut/scorer/assist) voor
 // "Doelpunten per fase" op Inzicht. scorer/
 // assist/eigen_doelpunt toegevoegd 2026-09-13 (gevraagd door gebruiker).
+// Stand en helft op het moment van de tik. Bij slecht bereik duurt opslaan soms seconden;
+// intussen kan de volgende goal al vallen of de helft voorbij zijn.
+function ltStand() {
+  return { eigen: liveState.scoreEigen, tegen: liveState.scoreTegen, helft: liveState.status.includes('1e') ? '1e' : '2e' };
+}
+// Zet een notitie op de publieke pagina. Pas "gedeeld" als dat gelukt is (of in de wachtrij
+// staat). publiekeTekst is precies wat ouders zien, voor "Voorbeeld wat ouders zien".
+async function ltDeelNotitie(notitie, publiekeTekst, stand) {
+  const liveUpdateId = await pushLiveUpdate(liveState.wedstrijdId, 'update', publiekeTekst, stand.eigen, stand.tegen, notitie.minuut);
+  if (liveUpdateId) {
+    Object.assign(notitie, { gedeeld: true, liveUpdateId, publiekeTekst });
+    renderLiveTrainer();
+  }
+  await ltSyncNotities();
+  return !!liveUpdateId;
+}
 async function ltAfrondenDoelpuntEigen(scorerId, assistId) {
   if (!liveActief()) return;
   ltDoelpuntSheetsSluiten();
@@ -4221,23 +4229,17 @@ async function ltAfrondenDoelpuntEigen(scorerId, assistId) {
   let tekst = '⚽ ' + teamNaamV2() + ' scoort';
   if (scorer) tekst += ' — ' + scorer.naam.split(' ')[0];
   if (assist) tekst += ' (assist: ' + assist.naam.split(' ')[0] + ')';
+  const stand = ltStand();
   const doelpuntNotitie = { id: Date.now(), tekst, minuut: liveState.minuut, gedeeld: false, spelerIds: [scorerId, assistId].filter(Boolean) };
   liveState.notities.unshift(doelpuntNotitie);
   renderLiveTrainer();
   await ltSyncNotities();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    registreerDoelpunt(liveState.wedstrijdId, 'eigen', liveState.status.includes('1e') ? '1e' : '2e', liveState.minuut, scorerId || null, assistId || null, false);
+  if (supabaseReady) {
+    registreerDoelpunt(liveState.wedstrijdId, 'eigen', stand.helft, doelpuntNotitie.minuut, scorerId || null, assistId || null, false);
     // Scorer/assist ook publiek — een doelpunt (en wie 'm maakte) is normaal
     // gewoon zichtbaar voor iedereen die meekijkt, dus geen reden om dit
     // privé te houden zoals bij een wisselreden.
-    const liveUpdateId = await pushLiveUpdate(liveState.wedstrijdId, 'update', tekst, liveState.scoreEigen, liveState.scoreTegen, liveState.minuut);
-    if (liveUpdateId) {
-      doelpuntNotitie.gedeeld = true;
-      doelpuntNotitie.liveUpdateId = liveUpdateId;
-      doelpuntNotitie.publiekeTekst = tekst;
-      renderLiveTrainer();
-      await ltSyncNotities();
-    }
+    await ltDeelNotitie(doelpuntNotitie, tekst, stand);
   }
 }
 async function ltAfrondenDoelpuntTegen(eigenDoelpuntSpelerId) {
@@ -4250,20 +4252,14 @@ async function ltAfrondenDoelpuntTegen(eigenDoelpuntSpelerId) {
   const speler = eigenDoelpuntSpelerId ? spelers().find(p => p.id === eigenDoelpuntSpelerId) : null;
   const privéTekst = speler ? ('⚽ Eigen doelpunt — ' + speler.naam.split(' ')[0]) : '⚽ Tegenstander scoort';
   const publiekeTekst = '⚽ Tegenstander scoort';
+  const stand = ltStand();
   const doelpuntNotitie = { id: Date.now(), tekst: privéTekst, minuut: liveState.minuut, gedeeld: false, spelerIds: speler ? [speler.id] : [] };
   liveState.notities.unshift(doelpuntNotitie);
   renderLiveTrainer();
   await ltSyncNotities();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    registreerDoelpunt(liveState.wedstrijdId, 'tegen', liveState.status.includes('1e') ? '1e' : '2e', liveState.minuut, eigenDoelpuntSpelerId || null, null, !!eigenDoelpuntSpelerId);
-    const liveUpdateId = await pushLiveUpdate(liveState.wedstrijdId, 'update', publiekeTekst, liveState.scoreEigen, liveState.scoreTegen, liveState.minuut);
-    if (liveUpdateId) {
-      doelpuntNotitie.gedeeld = true;
-      doelpuntNotitie.liveUpdateId = liveUpdateId;
-      doelpuntNotitie.publiekeTekst = publiekeTekst;
-      renderLiveTrainer();
-      await ltSyncNotities();
-    }
+  if (supabaseReady) {
+    registreerDoelpunt(liveState.wedstrijdId, 'tegen', stand.helft, doelpuntNotitie.minuut, eigenDoelpuntSpelerId || null, null, !!eigenDoelpuntSpelerId);
+    await ltDeelNotitie(doelpuntNotitie, publiekeTekst, stand);
   }
 }
 // ─── Kaart geven — zelfde 2-staps-sheetpatroon als een doelpunt (eerst wie,
@@ -4300,20 +4296,14 @@ async function ltAfrondenKaart(type) {
   if (!speler) return;
   const icoon = type === 'rood' ? '🟥' : '🟨';
   const tekst = icoon + ' ' + speler.naam.split(' ')[0];
+  const stand = ltStand();
   const kaartNotitie = { id: Date.now(), tekst, minuut: liveState.minuut, gedeeld: false, spelerIds: [spelerId] };
   liveState.notities.unshift(kaartNotitie);
   renderLiveTrainer();
   await ltSyncNotities();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-    registreerKaart(liveState.wedstrijdId, spelerId, type, liveState.status.includes('1e') ? '1e' : '2e', liveState.minuut);
-    const liveUpdateId = await pushLiveUpdate(liveState.wedstrijdId, 'update', tekst, liveState.scoreEigen, liveState.scoreTegen, liveState.minuut);
-    if (liveUpdateId) {
-      kaartNotitie.gedeeld = true;
-      kaartNotitie.liveUpdateId = liveUpdateId;
-      kaartNotitie.publiekeTekst = tekst;
-      renderLiveTrainer();
-      await ltSyncNotities();
-    }
+  if (supabaseReady) {
+    registreerKaart(liveState.wedstrijdId, spelerId, type, stand.helft, kaartNotitie.minuut);
+    await ltDeelNotitie(kaartNotitie, tekst, stand);
   }
 }
 // Notities zaten tot 2026-09-12 alleen in liveState (in-memory) — elke
@@ -4321,15 +4311,28 @@ async function ltAfrondenKaart(type) {
 // veegde ze weg. Bewaard via session_notes (privé, trainer-only tabel, niet
 // de publieke live_updates — anders zou een niet-gedeelde notitie over een
 // speler zichtbaar worden op de publieke live.html).
+let ltNotitieHerkans = null;
 async function ltSyncNotities() {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady || !liveState) return;
-  const key = 'live_notities_' + liveState.wedstrijdId;
+  if (!supabaseReady || !liveState) return;
+  const stand = liveState;
+  if (stand.notitiesOnbekend) {
+    // Bij het openen kon niet gelezen worden wat er al stond. Eerst ophalen en samenvoegen,
+    // anders overschrijft deze opslag de eerdere notities.
+    const eerder = await haalLiveNotities(stand.wedstrijdId);
+    if (!Array.isArray(eerder)) { clearTimeout(ltNotitieHerkans); ltNotitieHerkans = setTimeout(ltSyncNotities, WACHTRIJ_INTERVAL_MS); return; }
+    if (stand.notitiesOnbekend) {
+      const eigen = new Set(stand.notities.map(n => n.id));
+      stand.notities.push(...notitiesUitRij(eerder).filter(n => !eigen.has(n.id)));
+      delete stand.notitiesOnbekend;
+    }
+  }
+  const key = liveNotitiesKey(stand.wedstrijdId);
   // Upsert in één verzoek (note_key is de primaire sleutel) i.p.v. DELETE + POST:
   // viel het bereik daartussen weg, dan waren de notities in Supabase weg.
   // Via de wachtrij; een nieuwere stand vervangt een oudere die nog wacht.
-  const res = await sbLive('session_notes?on_conflict=note_key', 'POST', { note_key: key, content: JSON.stringify(liveState.notities) },
-    { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, label: 'Notities bewaren', samenvoeg: key });
-  if (res && res._error) showToast('⚠️ Notitie niet gesynchroniseerd: ' + (res.message || res.status));
+  const res = await sbLive('session_notes?on_conflict=note_key', 'POST', { note_key: key, content: JSON.stringify(stand.notities) },
+    { headers: UPSERT_HEADERS, label: 'Notities bewaren', samenvoeg: key });
+  meldOpslagFout(res, 'Notitie niet gesynchroniseerd');
 }
 // ─── @tag in notities — zelfde patroon als mockup-speler-tag-chips.html:
 // typ @ gevolgd door een voornaam, klik-suggestielijst tijdens het typen, en
@@ -4521,6 +4524,7 @@ async function ltVoegNotitieToe(gedeeld) {
   if (!tekst) return;
   // gedeeld start bewust op false: pas echt "gedeeld" zodra de push naar
   // live_updates ook echt gelukt is.
+  const stand = ltStand();
   const notitie = { id: Date.now(), tekst, minuut: liveState.minuut, gedeeld: false, spelerIds: ltTagsUitTekst(tekst) };
   liveState.notities.unshift(notitie);
   inp.value = '';
@@ -4536,16 +4540,8 @@ async function ltVoegNotitieToe(gedeeld) {
   // door gebruiker 2026-09-12 tijdens een echte wedstrijd: gedeelde notitie
   // kwam niet aan op de "ouderpagina".
   if (gedeeld) {
-    if (typeof supabaseReady !== 'undefined' && supabaseReady) {
-      const liveUpdateId = await pushLiveUpdate(liveState.wedstrijdId, 'update', ltStripAtTekens(tekst), liveState.scoreEigen, liveState.scoreTegen, liveState.minuut);
-      if (liveUpdateId) {
-        notitie.gedeeld = true;
-        notitie.liveUpdateId = liveUpdateId;
-        renderLiveTrainer();
-      } else {
-        showToast('⚠️ Delen naar live-pagina mislukt — wel privé opgeslagen');
-      }
-      await ltSyncNotities();
+    if (supabaseReady) {
+      if (!(await ltDeelNotitie(notitie, ltStripAtTekens(tekst), stand))) showToast('⚠️ Delen naar live-pagina mislukt — wel privé opgeslagen');
     } else {
       showToast('⚠️ Geen verbinding — notitie alleen privé opgeslagen');
     }
@@ -4554,7 +4550,7 @@ async function ltVoegNotitieToe(gedeeld) {
 async function ltIntrekken(id) {
   if (!liveActief()) return;
   const notitie = liveState.notities.find(n => n.id === id);
-  if (notitie && notitie.liveUpdateId && typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (notitie && notitie.liveUpdateId && supabaseReady) {
     await intrekkenLiveUpdate(notitie.liveUpdateId);
   }
   liveState.notities = liveState.notities.filter(n => n.id !== id);
@@ -4564,6 +4560,7 @@ async function ltIntrekken(id) {
 const STATUS_LABEL = { gepland:'Nog niet gestart', live_1e:'1e helft', pauze_1e:'1e helft · pauze', rust:'Rust', live_2e:'2e helft', pauze_2e:'2e helft · pauze', ft:'Afgelopen' };
 const LT_LOPEND = ['live_1e','pauze_1e','live_2e','pauze_2e'];
 function renderLiveTrainer() {
+  localStorage.setItem(LIVE_STAND_SLEUTEL, JSON.stringify(liveState));
   renderWachtrijStatus();
   const w = wedstrijden().find(x => x.id === liveState.wedstrijdId);
   const sp = spelers();
@@ -4585,7 +4582,7 @@ function renderLiveTrainer() {
     const naam = sp.find(p => p.id === liveState.lineup[pos.id]);
     const proj = veldProjecteer(pos.x, pos.y, liggend);
     return '<div class="fslot" style="left:' + proj.x + '%;top:' + proj.y + '%" onclick="openWisselSheet(\'' + pos.id + '\')">'
-      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + ppillRolClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Leeg') + '</span></div></div>';
+      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + fieldRoleClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Leeg') + '</span></div></div>';
   }).join('');
 
   let voorStartVeld = '';
@@ -4649,7 +4646,6 @@ function renderLiveTrainer() {
 function openWisselSheet(posId) {
   if (!liveActief()) return;
   const sp = spelers();
-  const bezet = new Set(Object.values(liveState.lineup));
   const huidigeSpeler = sp.find(p => p.id === liveState.lineup[posId]);
   wisselStap = { posId, uitSpelerId: huidigeSpeler ? huidigeSpeler.id : null, stap: huidigeSpeler ? 1 : 2, inSpelerId: null };
   renderWisselSheet();
@@ -4712,26 +4708,23 @@ async function bevestigWissel(reden) {
   const spUit = spelers().find(p => p.id === uitSpelerId);
   const spIn = spelers().find(p => p.id === inSpelerId);
   const wisselTekst = 'Wissel: ' + (spUit ? spUit.naam.split(' ')[0] : '?') + ' ➜ ' + (spIn ? spIn.naam.split(' ')[0] : '?') + ' — ' + reden;
+  const stand = ltStand();
   const wisselNotitie = { id: Date.now(), tekst: wisselTekst, minuut: liveState.minuut, gedeeld: false, spelerIds: [uitSpelerId, inSpelerId].filter(Boolean) };
   liveState.notities.unshift(wisselNotitie);
-  const lijst = wedstrijden();
-  const w = lijst.find(x => x.id === liveState.wedstrijdId);
-  w.wissels = w.wissels || [];
-  w.wissels.push({ id: 'i' + Date.now() + Math.random().toString(36).slice(2,6), positie: posId, spelerUit: uitSpelerId, spelerIn: inSpelerId, minuut: liveState.minuut, reden });
-  // w.wed_lineup wordt hier bewust NIET meer bijgewerkt (was tot 2026-09-13
+  // wedstrijden.wed_lineup wordt hier bewust NIET meer bijgewerkt (was tot 2026-09-13
   // wel zo) — dat veld is de vaste aftrap-opstelling en mag niet meer
   // veranderen door een wissel. De actuele stand na deze wissel gaat naar
   // live_wedstrijden.lineup_ids via syncActueleLiveOpstelling() hieronder.
-  localStorage.setItem('fcp_wed', JSON.stringify(lijst));
   closeWisselSheet();
   renderLiveTrainer();
   await ltSyncNotities();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     // Reden is hier al bekend: meteen meegeven aan de
     // 'eruit'-registratie.
+    // Was de positie leeg, dan gaat er niemand uit.
     await Promise.all([
-      registreerWissel(liveState.wedstrijdId, uitSpelerId, 'eruit', liveState.minuut, reden),
-      registreerWissel(liveState.wedstrijdId, inSpelerId, 'erin', liveState.minuut, ''),
+      uitSpelerId && registreerWissel(liveState.wedstrijdId, uitSpelerId, 'eruit', wisselNotitie.minuut, reden),
+      registreerWissel(liveState.wedstrijdId, inSpelerId, 'erin', wisselNotitie.minuut, ''),
     ]);
     // Actuele opstelling na deze wissel bijwerken — anders toont een 2e
     // telefoon (of dit apparaat na een refresh) na een wissel nog de
@@ -4739,32 +4732,11 @@ async function bevestigWissel(reden) {
     // Gaat sinds 2026-09-13 naar live_wedstrijden.lineup_ids, niet meer naar
     // wedstrijden.wed_lineup (die blijft de vaste aftrap-opstelling).
     const res = await syncActueleLiveOpstelling(liveState.wedstrijdId, liveState.formatieId, liveState.lineup, spelers());
-    if (res && res._error) showToast('⚠️ Opstelling niet gesynchroniseerd: ' + (res.message || res.status));
-    // Wissel ook automatisch naar de publieke live-pagina pushen — gevraagd
-    // door gebruiker 2026-09-12, zelfde principe als de "Delen & opslaan"-fix
-    // hierboven. Bewust zonder reden (die kan gevoelige coach-commentaar
-    // bevatten, bv. "Gedrag"/"Minder goed") — alleen wie erin/eruit gaat is
-    // hier standaard publiek, net als bij een wissel op het scorebord.
-    // gedeeld pas op true zetten na succesvolle push (zelfde reden als bij
-    // het doelpunt hierboven) — anders klopte "Voorbeeld wat ouders zien"
-    // niet met wat er echt op live.html stond (gemeld door gebruiker
-    // 2026-09-12).
-    const naamUit = spUit ? spUit.naam.split(' ')[0] : '?';
-    const naamIn = spIn ? spIn.naam.split(' ')[0] : '?';
-    const publiekeWisselTekst = '🔄 Wissel: ' + naamIn + ' erin, ' + naamUit + ' eruit';
-    const liveUpdateId = await pushLiveUpdate(liveState.wedstrijdId, 'update', publiekeWisselTekst, liveState.scoreEigen, liveState.scoreTegen, liveState.minuut);
-    if (liveUpdateId) {
-      wisselNotitie.gedeeld = true;
-      wisselNotitie.liveUpdateId = liveUpdateId;
-      // publiekeTekst apart bewaard: de lokale tekst bevat de reden (bv. "—
-      // Tactisch"), maar die wordt bewust nooit gepusht (kan gevoelige
-      // coach-commentaar zijn). "Voorbeeld wat ouders zien" moet exact tonen
-      // wat er echt publiek staat, dus zonder reden — gemeld door gebruiker
-      // 2026-09-12 dat de reden daar ten onrechte wél zichtbaar was.
-      wisselNotitie.publiekeTekst = publiekeWisselTekst;
-      renderLiveTrainer();
-      await ltSyncNotities();
-    }
+    meldOpslagFout(res, 'Opstelling niet gesynchroniseerd');
+    // Wissel ook op de publieke pagina, bewust zonder reden: die kan gevoelig zijn
+    // (bv. "Gedrag") en staat alleen in de eigen notitie.
+    const publiekeWisselTekst = '🔄 Wissel: ' + (spIn ? spIn.naam.split(' ')[0] : '?') + ' erin' + (spUit ? ', ' + spUit.naam.split(' ')[0] + ' eruit' : '');
+    await ltDeelNotitie(wisselNotitie, publiekeWisselTekst, stand);
   }
 }
 
@@ -4867,7 +4839,7 @@ function renderFormatieRemapVeld() {
     const naam = sp.find(p => p.id === fwNieuweLineup[pos.id]);
     const proj = veldProjecteer(pos.x, pos.y);
     return '<div class="fslot" style="left:' + proj.x + '%;top:' + proj.y + '%" onclick="fwKiesSpelerVoorPositie(\'' + pos.id + '\')">'
-      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + ppillRolClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Kies') + '</span></div></div>';
+      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + fieldRoleClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Kies') + '</span></div></div>';
   }).join('');
   // Per positie van dít systeem tellen (niet Object.keys(fwNieuweLineup).length)
   // — een robuustere telling die niet kan worden opgeblazen door een
@@ -4909,9 +4881,9 @@ async function bevestigFormatiewissel() {
   closeFormatieWijzigenSheets();
   renderLiveTrainer();
   await ltSyncNotities();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const res = await syncActueleLiveOpstelling(liveState.wedstrijdId, liveState.formatieId, liveState.lineup, spelers());
-    if (res && res._error) showToast('⚠️ Opstelling niet gesynchroniseerd: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Opstelling niet gesynchroniseerd');
     // Ook een gekozen ander systeem vastleggen, zodat de positie per speler na
     // afloop de nieuwe linie volgt (formatie_wissels, 2026-12-13).
     const fwId = await registreerFormatieWissel(liveState.wedstrijdId, liveState.formatieId, liveState.lineup, liveState.minuut);
@@ -4958,7 +4930,7 @@ function renderPositiesSlepenVeld() {
     slot.className = 'fo-slot';
     const proj = veldProjecteer(pos.x, pos.y);
     slot.style.left = proj.x + '%'; slot.style.top = proj.y + '%';
-    slot.innerHTML = '<div class="ppill' + (speler ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + ppillRolClassV2(pos.label) + '">' + esc(pos.label) + '</span><span class="ppill-nm">' + (speler ? esc(speler.naam.split(' ')[0]) : '—') + '</span></div>';
+    slot.innerHTML = '<div class="ppill' + (speler ? '' : ' ppill--leeg') + '"><span class="ppill-rol ' + fieldRoleClassV2(pos.label) + '">' + esc(pos.label) + '</span><span class="ppill-nm">' + (speler ? esc(speler.naam.split(' ')[0]) : '—') + '</span></div>';
     slot.addEventListener('pointerdown', ev => pslStartSlepen(ev, pos.id, slot));
     veld.appendChild(slot);
   });
@@ -5016,13 +4988,13 @@ async function bevestigPositiesSlepen() {
   const posities = pslPosities; pslPosities = [];
   const oudeLabel = (alleFormatiesV2()[liveState.formatieId] || {}).label || liveState.formatieId;
   const nieuw = maakWedstrijdFormatie(formatieLabelsNaSlepen(pslOrig, posities), liveState.wedstrijdId, genId());
-  const online = typeof supabaseReady !== 'undefined' && supabaseReady;
+  const online = supabaseReady;
   // Eerst het systeem in Supabase (met herhaalpogingen), pas daarna de Live-
   // stand aanpassen: anders wijst liveState/live_wedstrijden naar een id dat
   // nergens bestaat en valt een ander apparaat of een herlaadactie terug op een
   // verkeerd systeem (review 2026-12-13). Mislukt het: sheet blijft open.
   if (online) {
-    const resF = await sbWrite('custom_formaties', 'POST', toSbFormatie(nieuw));
+    const resF = await createFormatie(nieuw);
     if (resF && resF._error) {
       pslPosities = posities; // sbWrite toonde al een melding; sheet blijft open om opnieuw te proberen
       return;
@@ -5030,7 +5002,7 @@ async function bevestigPositiesSlepen() {
   }
   const lijst = customFormaties();
   lijst.push(nieuw);
-  localStorage.setItem('fcp_custom_formaties', JSON.stringify(lijst));
+  saveCustomFormatiesLijst(lijst);
   liveState.formatieId = nieuw.id;
   liveState.notities.unshift({ id: Date.now(), tekst: '🔁 Posities aangepast: ' + oudeLabel + ' → ' + formatieTitelVoorPosities(posities), minuut: liveState.minuut, gedeeld: false });
   closePositiesSlepenSheet();
@@ -5038,7 +5010,7 @@ async function bevestigPositiesSlepen() {
   await ltSyncNotities();
   if (online) {
     const res = await syncActueleLiveOpstelling(liveState.wedstrijdId, liveState.formatieId, liveState.lineup, spelers());
-    if (res && res._error) showToast('⚠️ Opstelling niet gesynchroniseerd: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Opstelling niet gesynchroniseerd');
     const fwId = await registreerFormatieWissel(liveState.wedstrijdId, nieuw.id, liveState.lineup, liveState.minuut);
     if (!fwId) showToast('⚠️ Formatiewissel niet vastgelegd voor de statistiek.');
   }
@@ -5072,7 +5044,7 @@ function renderPositieSwapVeld() {
     const geselecteerd = pos.id === psEerstePosId;
     const proj = veldProjecteer(pos.x, pos.y);
     return '<div class="fslot" style="left:' + proj.x + '%;top:' + proj.y + '%" onclick="tikPositieSwap(\'' + pos.id + '\')">'
-      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"' + (geselecteerd ? ' style="box-shadow:0 0 0 3px var(--accent)"' : '') + '><span class="ppill-rol ' + ppillRolClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Leeg') + '</span></div></div>';
+      + '<div class="ppill' + (naam ? '' : ' ppill--leeg') + '"' + (geselecteerd ? ' style="box-shadow:0 0 0 3px var(--accent)"' : '') + '><span class="ppill-rol ' + fieldRoleClassV2(pos.label) + '">' + pos.label + '</span><span class="ppill-nm">' + (naam ? esc(naam.naam.split(' ')[0]) : 'Leeg') + '</span></div></div>';
   }).join('');
 }
 async function tikPositieSwap(posId) {
@@ -5104,9 +5076,9 @@ async function tikPositieSwap(posId) {
   liveState.lineup[positieB] = spelerA;
   closePositieSwapSheet();
   renderLiveTrainer();
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const res = await syncActueleLiveOpstelling(liveState.wedstrijdId, liveState.formatieId, liveState.lineup, spelers());
-    if (res && res._error) showToast('⚠️ Opstelling niet gesynchroniseerd: ' + (res.message || res.status));
+    meldOpslagFout(res, 'Opstelling niet gesynchroniseerd');
     await registreerPositieWissel(liveState.wedstrijdId, spelerA, positieA, spelerB, positieB, liveState.minuut);
   }
 }
@@ -5297,9 +5269,9 @@ async function instUitnodigenTrainer(btn) {
   renderTrainersV2();
 }
 async function intrekTrainerV2(btn, userId) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Intrekken'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   const res = await trekTrainerIn(userId);
-  if (res && res._error) { showToast('⚠️ Intrekken mislukt: ' + (res.message || res.status)); return; }
+  if (meldOpslagFout(res, 'Intrekken mislukt')) return;
   renderTrainersV2();
 }
 function instOpslaanTeam(btn) {
@@ -5325,7 +5297,7 @@ function instOpslaanSupabase(btn) {
   renderInstellingen();
 }
 function instVerwijderSupabase(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Verbinding verwijderen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   localStorage.removeItem('sb_url');
   localStorage.removeItem('sb_key');
   renderInstellingen();
@@ -5360,7 +5332,7 @@ async function instExporteerAlles(el) {
 
 // Wist de eigen caches en service worker en herlaadt de app.
 async function instWisCache(btn) {
-  if (btn.textContent !== 'Zeker weten? Nog een tik') { btn.textContent = 'Zeker weten? Nog een tik'; setTimeout(() => { if (btn.isConnected) btn.textContent = '🗑️ Cache wissen en vernieuwen'; }, 3000); return; }
+  if (!tweedeTik(btn)) return;
   // Alleen de eigen caches en service worker: andere apps op hetzelfde domein
   // (daadwerkelijk.github.io) delen de opslag en moeten ongemoeid blijven.
   if ('caches' in window) {
@@ -5488,8 +5460,8 @@ async function renderInzicht() {
 function afwezigheidKaartHtml(sp) {
   const aanw = aanwAlles();
   const dagVan = {};
-  customWeken().forEach((wk, wi) => (wk.sessies || []).forEach((s, si) => {
-    dagVan[s.id || ('cw' + wi + '_' + si)] = s.dag || 'Training';
+  customWeken().forEach((wk, wi, weken) => (wk.sessies || []).forEach((s, si) => {
+    dagVan[sessieKey(weken, wi, si)] = s.dag || 'Training';
   }));
   const perSpeler = {};
   const perRedenTotaal = {};
@@ -5547,7 +5519,7 @@ async function speeltijdKaartHtml(wed, sp) {
   // veel kreeg toegerekend. Gemeld door gebruiker 2026-09-20 (een speler: 3
   // wedstrijden i.p.v. de verwachte 2, terwijl de 160 minuten wél klopten).
   let wedMetOpstelling = [];
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const wedMogelijk = wed.filter(w => w.wed_lineup && Object.keys(w.wed_lineup).length);
     const [alleWissels, eindeMomenten] = await Promise.all([haalAlleWissels(), haalAlleEindeMomenten()]);
     wedMetOpstelling = wedMogelijk.filter(w => eindeMomenten[w.id] != null);
@@ -5585,8 +5557,7 @@ async function speeltijdKaartHtml(wed, sp) {
         : '<div style="font-size:12.5px;color:var(--ink3)">Nog geen speelminuten dit seizoen.</div>');
 }
 // Top-5 grootste verschillen speler↔trainer-inschatting per vaardigheid —
-// vroeger alleen op het mobiele Skills-tabblad (renderInzSkills), gemist op
-// desktop. Nu onderdeel van de gedeelde data-groep="skills"-kaarten.
+// onderdeel van de gedeelde data-groep="skills"-kaarten.
 function skillsVerschillenKaartHtml(rijen) {
   const metBeide = rijen.filter(r => r.sGem != null && r.tGem != null);
   const verschillen = [...metBeide].sort((a, b) => Math.abs(b.sGem - b.tGem) - Math.abs(a.sGem - a.tGem)).slice(0, 5);
@@ -5607,19 +5578,18 @@ function inzToggle(headerEl) {
 // 15-vaardigheden-schaal als de individuele spelerkaart. Toont een gemiddelde
 // per vaardigheid i.p.v. de volledige verdeling-per-niveau van de echte
 // pagina — zie toelichting bij de gebruiker. ───
-// Berekent de speler-vs-trainer-gemiddelden per vaardigheid — herbruikt door
-// renderInzSkills() (mobiel/tabblad) en de desktop-dashboardcompositie.
+// Berekent de speler-vs-trainer-gemiddelden per vaardigheid.
 async function skillsVergelijkingData() {
   const sp = spelers();
   let alleTrainer = [], alleSpeler = [];
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     [alleTrainer, alleSpeler] = await Promise.all([haalAlleTrainerBeoordelingen(), haalAlleSpelerBeoordelingen()]);
   }
   // Beide lijsten komen created_at.asc uit Supabase — laatste overschrijving per speler_id wint.
   const laatsteTrainerPerSpeler = {}; alleTrainer.forEach(b => { laatsteTrainerPerSpeler[b.speler_id] = b; });
   const laatsteSpelerPerSpeler = {}; alleSpeler.forEach(b => { laatsteSpelerPerSpeler[b.speler_id] = b; });
   const alleSkills = [];
-  Object.values(FORM_SKILLS_V2).forEach(l => alleSkills.push(...l));
+  Object.values(FORM_SKILLS).forEach(l => alleSkills.push(...l));
   const rijen = alleSkills.map(sk => {
     let sSom = 0, sN = 0, tSom = 0, tN = 0;
     sp.forEach(p => {
@@ -5730,11 +5700,7 @@ function closeVaardigheidSheet() {
 
 let inzRankingType = 'alle';
 let inzRankingFases = new Set();
-// Herdispatcht via renderInzicht() i.p.v. rechtstreeks renderInzRanking() aan te
-// roepen — zo werkt dit filter correct vanaf zowel het mobiele Ranking-tabblad
-// als de desktop-dashboardcompositie (die zijn eigen segmented control kreeg,
-// 2026-09-08 — mobiel had dit al, desktop miste het nog, een echte
-// functionaliteitsregressie).
+// Tekent heel Inzicht opnieuw: het filter staat zowel mobiel als op desktop.
 function inzZetRankingType(t) { inzRankingType = t; inzRankingFases = new Set(); renderInzicht(); }
 
 // Gedeelde sorteerstate + -opmaak voor de rangschikkingskaarten (Gemiddeld
@@ -5760,9 +5726,7 @@ function rangschikkingKopHtml(kaart, titel, aantalLabel, waardeLabel, extraHtml)
     + '<button type="button" class="seg-opt" aria-selected="' + (sort === 'waarde') + '" onclick="inzZetRangschikkingSort(\'' + kaart + '\',\'waarde\')">' + esc(waardeLabel) + '</button>'
     + '</div>';
 }
-// Man of the match + Gemiddeld cijfer — herbruikbaar door zowel renderInzRanking()
-// (mobiel/tabblad) als de desktop-dashboardcompositie. Misten daar nog (gemeld
-// 2026-09-08) — dezelfde databron/logica, geen aparte berekening.
+// Man of the match over de (al gefilterde) wedstrijden.
 function motmKaartHtml(wed, sp) {
   const motm = rangschikkingSorteer('motm', sp.map(p => ({ naam: p.naam, n: wed.filter(w => w.motm === p.id).length })).filter(x => x.n), 'n');
   const aantalLabel = '· ' + wed.length + ' wedstrijd' + (wed.length === 1 ? '' : 'en');
@@ -5794,12 +5758,8 @@ function inzToggleRankingFase(f) {
 }
 // Doelpunten per fase — leest de structurele doelpuntregistratie (app.js,
 // registreerDoelpunt() tijdens Live) voor de meegegeven (al gefilterde) wedstrijden.
-// Herbruikt door zowel renderInzRanking() (mobiel/tabblad) als de desktop-
-// dashboardcompositie hieronder. Begint leeg: de registratie is pas net gebouwd
-// (2026-09-07), dus dit vult zich vanzelf naarmate er weer live wedstrijden mee
-// gespeeld worden.
 async function doelpuntenKaartHtml(wed) {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return '';
+  if (!supabaseReady) return '';
   const wedIds = new Set(wed.map(w => w.id));
   const alleDoelpunten = await haalAlleDoelpunten();
   const dp = alleDoelpunten.filter(d => wedIds.has(d.wedstrijd_id));
@@ -5830,7 +5790,7 @@ async function doelpuntenKaartHtml(wed) {
 // 'tegen', eigen_doelpunt) tellen bewust niet mee als score voor de eigen
 // speler — geen prestatie, zie de toelichting bij ltAfrondenDoelpuntTegen().
 async function topscorersKaartHtml(wed, sp) {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return '';
+  if (!supabaseReady) return '';
   const wedIds = new Set(wed.map(w => w.id));
   const alleDoelpunten = await haalAlleDoelpunten();
   const dp = alleDoelpunten.filter(d => wedIds.has(d.wedstrijd_id) && d.kant === 'eigen');
@@ -5873,7 +5833,7 @@ async function topscorersKaartHtml(wed, sp) {
 // door gebruiker 2026-09-25 ("ik hou het liever cijfer om het overzichtelijk
 // te houden").
 async function kaartenKaartHtml(wed, sp) {
-  if (typeof supabaseReady === 'undefined' || !supabaseReady) return '';
+  if (!supabaseReady) return '';
   const wedIds = new Set(wed.map(w => w.id));
   const alleKaarten = await haalAlleKaarten();
   const kt = alleKaarten.filter(k => wedIds.has(k.wedstrijd_id));
@@ -5902,8 +5862,10 @@ async function kaartenKaartHtml(wed, sp) {
 // 2026-10-06: een string/object in `afwezig` liet o.a. Opstelling openen
 // crashen). Enige plek voor deze omzetting — alle afwezig-lijsten gaan hierdoor.
 function wedstrijdAfwezigeIds(w) {
-  return new Set(afwezigLijst(w).map(a => (a && a.pid) ? a.pid : a));
+  return new Set(afwezigLijst(w).map(a => afwezigPid(a)));
 }
+// Een afmelding is {pid, reden}; heel oude data heeft alleen het speler-id.
+function afwezigPid(a) { return (a && a.pid) ? a.pid : a; }
 function afwezigLijst(w) {
   if (!w) return [];
   if (Array.isArray(w.afwezig)) return w.afwezig;
@@ -5979,10 +5941,7 @@ function toonScherm(naam) {
 }
 
 // ─── Echte data ophalen bij login — hergebruikt app.js's al beproefde
-// initSupabase()/loadFromSupabase(),
-// geen eigen tweede fetch-laag. initSupabase() is veilig aan te roepen vanuit
-// V2: elke DOM-aanroep erin (config-banner/sync-bar/sb-url e.d.) is
-// null-guarded, en die elementen bestaan hier simpelweg niet. Vervangt de
+// initSupabase()/loadFromSupabase(), geen eigen tweede fetch-laag. Vervangt de
 // vroegere vulDummyDataAlsLeeg() (verzonnen demo-namen) volledig — een
 // ingelogde trainer hoort nooit fictieve data te zien, ook niet bij een team
 // dat écht nog 0 spelers heeft. ───
@@ -6131,7 +6090,7 @@ async function gaNaarVandaagOfLiveV2() {
   // hier altijd renderVandaag() aanroepen, en pas dáárna evt. naar Live gaan.
   renderVandaag();
   laadGeboortedataV2(); // async, vult daarna de Jarig-kaart/Agenda bij
-  if (typeof supabaseReady !== 'undefined' && supabaseReady) {
+  if (supabaseReady) {
     const actief = await haalActieveLiveWedstrijd();
     if (actief) { await openLiveTrainer(actief.id); return; }
   }
@@ -6146,7 +6105,10 @@ async function initAuthGateV2() {
   if (!SB_URL || !SB_KEY) { renderInlogScreen(); toonScherm('inlog'); return; }
   if (verwerkAuthHashIndienAanwezig()) { renderWachtwoordInstellenV2(); toonScherm('inlog'); return; }
   if (AUTH_ACCESS_TOKEN && AUTH_EXPIRES_AT - nu > 60) { await syncEchteDataV2(); await gaNaarVandaagOfLiveV2(); return; }
-  if (AUTH_REFRESH_TOKEN && await refreshAuthSession()) { await syncEchteDataV2(); await gaNaarVandaagOfLiveV2(); return; }
+  // Blijft de sessie na een mislukte verversing staan, dan is er alleen geen verbinding:
+  // verder met wat er op dit apparaat staat, geen inlogscherm.
+  if (AUTH_REFRESH_TOKEN) await refreshAuthSession();
+  if (AUTH_REFRESH_TOKEN) { await syncEchteDataV2(); await gaNaarVandaagOfLiveV2(); return; }
   renderInlogScreen();
   toonScherm('inlog');
 }

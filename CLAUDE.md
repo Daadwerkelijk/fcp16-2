@@ -43,7 +43,8 @@ naar een oude schil, alleen de app zoals die nu is. Details: `docs/geschiedenis.
   moeten goed werken op mobiel (portrait én landscape), tablet (portrait
   én landscape) en desktop (basis landscape, maar responsive).
 - `app.js` — gedeelde logica (auth, Supabase-datalaag, trainer_profielen)
-- `ui-v2.css` — opmaak voor `index.html` en `check.html`
+- `ui-v2.css` — opmaak voor `index.html` en `check.html`;
+  `responsive-layer.css` — aanpassingen per schermbreedte voor `index.html`
 - `manifest.json`, `sw.js` — PWA-installatie en offline gebruik;
   versienummer (CACHE-constante) ophogen bij elke wijziging aan `sw.js`,
   zie hieronder
@@ -138,7 +139,7 @@ gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
 
 - Vanaf 760px: wedstrijden in 2 kolommen (vanaf 1100px 3), wedstrijdpagina met de
   stand over de hele breedte en daaronder opstelling links, verloop rechts. Onder
-  760px is alles zoals het was (mockup `mockups/mockup-live-breed.html`, akkoord).
+  760px is alles zoals het was (mockup goedgekeurd 2026-12-21).
 - `live_wedstrijden` en `live_updates` staan in de publicatie `supabase_realtime`.
   live.html opent zelf een Realtime-websocket (zonder supabase-js) en ververst bij
   elke wijziging. Zonder verbinding: elke 8 s verversen zoals vroeger; met verbinding
@@ -156,6 +157,19 @@ gaan niet mee naar de site. Er is geen los uploadproces — `git push` naar
   blijft bewaard tot opnieuw inloggen; het label zegt dan "Opnieuw inloggen nodig".
 - Back-up: Instellingen → "Back-up downloaden" (`haalAllesVoorBackup`, alle
   tabellen in `BACKUP_TABELLEN`). Nieuwe tabel? Daar toevoegen.
+
+## Datalaag-regels (2026-12-22)
+
+- Lijsten ophalen via `haalRijen()` of `sbFetchAlles()`, met een unieke `order`:
+  Supabase geeft zonder melding hooguit 1000 rijen per keer.
+- Opslaan via `sbWrite()` (Live: `sbLive()`); `sbFetch()` is één poging.
+- Verwijderen altijd met een filter: Supabase weigert DELETE zonder WHERE.
+- Mislukt ophalen is nooit "leeg": de lokale kopie blijft dan staan. Zonder
+  bereik blijft de trainer ingelogd; alleen een echte afwijzing logt uit.
+- De Live-stand staat ook in `localStorage.fcp_live_stand`, zodat herladen
+  zonder bereik verdergaat waar je was.
+- `check.html` laadt `app.js` (zelfde sessie en datalaag). `live.html` niet;
+  `tests/live-formaties-gelijk-test.html` bewaakt de kopie van de formaties.
 
 ## RLS-policies (2026-12-21)
 

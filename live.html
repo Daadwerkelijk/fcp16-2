@@ -78,46 +78,46 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 }
 
+// null = niet gelukt (geen bereik, storing); [] = echt niets gevonden.
 async function sbGet(path) {
   try {
     const r = await fetch(SB_URL + '/rest/v1/' + path, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY } });
-    if (!r.ok) return [];
-    return await r.json();
-  } catch(e) { return []; }
+    return r.ok ? await r.json() : null;
+  } catch(e) { return null; }
 }
 
-// Onderscheid trainer vs. ouder: alleen een apparaat waarop de trainersapp zelf ooit is
-// ingesteld (Instellingen → Supabase-koppeling) heeft deze twee waarden lokaal opgeslagen.
-// Een ouder die enkel het gedeelde linkje opent, heeft dit nooit — dus geen zinloze
-// "naar de app"-knop tonen aan iemand die er toch niets mee kan.
+// Alleen een ingelogde trainer krijgt de knop naar de trainersapp. (Niet op sb_url/sb_key
+// kijken: die staan ook bij spelers die het spelerformulier openden, en juist niet bij een
+// trainer op een nieuw apparaat.)
 function heeftTrainerToegang() {
-  return !!(localStorage.getItem('sb_url') && localStorage.getItem('sb_key'));
+  return !!localStorage.getItem('sb_refresh_token');
 }
 
+// Eigen kopie van FORMATIES_BUILTIN in app.js (deze pagina laadt app.js bewust niet).
+// tests/live-formaties-gelijk-test.html bewaakt dat de twee gelijk blijven.
 const FORMATIES = {
-  '4222': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'VM_L',label:'VM-L',x:36,y:53},{id:'VM_R',label:'VM-R',x:64,y:53},{id:'AM_L',label:'AM-L',x:24,y:36},{id:'AM_R',label:'AM-R',x:76,y:36},{id:'ST_L',label:'ST-L',x:14,y:16},{id:'ST_R',label:'ST-R',x:86,y:16}],
-  '14231': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'DM_L',label:'DM-L',x:38,y:57},{id:'DM_R',label:'DM-R',x:62,y:57},{id:'LAM',label:'LAM',x:18,y:38},{id:'CAM',label:'CAM',x:50,y:38},{id:'RAM',label:'RAM',x:82,y:38},{id:'CF',label:'CF',x:50,y:16}],
-  '433a': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'CM_L',label:'CM-L',x:22,y:52},{id:'CM_C',label:'CM-C',x:50,y:60},{id:'CM_R',label:'CM-R',x:78,y:52},{id:'LW',label:'LW',x:14,y:28},{id:'ST',label:'ST',x:50,y:16},{id:'RW',label:'RW',x:86,y:28}],
-  '352': [{id:'GK',label:'GK',x:50,y:88},{id:'CB_L',label:'CB-L',x:26,y:75},{id:'CB_C',label:'CB-C',x:50,y:78},{id:'CB_R',label:'CB-R',x:74,y:75},{id:'LWB',label:'LWB',x:10,y:55},{id:'CM_L',label:'CM-L',x:32,y:55},{id:'CM_C',label:'CM-C',x:50,y:60},{id:'CM_R',label:'CM-R',x:68,y:55},{id:'RWB',label:'RWB',x:90,y:55},{id:'ST_L',label:'ST-L',x:36,y:22},{id:'ST_R',label:'ST-R',x:64,y:22}],
-  '13421': [{id:'GK',label:'GK',x:50,y:88},{id:'CB_L',label:'CB-L',x:26,y:75},{id:'CB_C',label:'CB-C',x:50,y:78},{id:'CB_R',label:'CB-R',x:74,y:75},{id:'LM',label:'LM',x:10,y:57},{id:'CM_L',label:'CM-L',x:36,y:60},{id:'CM_R',label:'CM-R',x:64,y:60},{id:'RM',label:'RM',x:90,y:57},{id:'AM_L',label:'AM-L',x:36,y:38},{id:'AM_R',label:'AM-R',x:64,y:38},{id:'CF',label:'CF',x:50,y:16}],
-  '442v': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'LM',label:'LM',x:14,y:52},{id:'CM_L',label:'CM-L',x:38,y:55},{id:'CM_R',label:'CM-R',x:62,y:55},{id:'RM',label:'RM',x:86,y:52},{id:'ST_L',label:'ST-L',x:36,y:20},{id:'ST_R',label:'ST-R',x:64,y:20}],
-  '442r': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'LM',label:'LM',x:14,y:52},{id:'CM_A',label:'CM-A',x:50,y:40},{id:'CM_V',label:'CM-V',x:50,y:60},{id:'RM',label:'RM',x:86,y:52},{id:'ST_L',label:'ST-L',x:36,y:20},{id:'ST_R',label:'ST-R',x:64,y:20}],
-  '532': [{id:'GK',label:'GK',x:50,y:88},{id:'LWB',label:'LWB',x:8,y:68},{id:'CB_L',label:'CB-L',x:28,y:75},{id:'CB_C',label:'CB-C',x:50,y:78},{id:'CB_R',label:'CB-R',x:72,y:75},{id:'RWB',label:'RWB',x:92,y:68},{id:'CM_L',label:'CM-L',x:28,y:52},{id:'CM_C',label:'CM-C',x:50,y:55},{id:'CM_R',label:'CM-R',x:72,y:52},{id:'ST_L',label:'ST-L',x:36,y:22},{id:'ST_R',label:'ST-R',x:64,y:22}],
-  '433b': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'LB',x:14,y:72},{id:'CB_L',label:'CB-L',x:36,y:75},{id:'CB_R',label:'CB-R',x:64,y:75},{id:'RB',label:'RB',x:86,y:72},{id:'CM_L',label:'CM-L',x:36,y:55},{id:'CM_C',label:'CM-C',x:50,y:45},{id:'CM_R',label:'CM-R',x:64,y:55},{id:'LW',label:'LW',x:14,y:28},{id:'ST',label:'ST',x:50,y:16},{id:'RW',label:'RW',x:86,y:28}],
-  // ─── Kleinere spelvormen — zelfde data als FORMATIES_BUILTIN in app.js ───
-  'sv4_22':  [{id:'ACHT_L',label:'ACHT-L',x:30,y:65},{id:'ACHT_R',label:'ACHT-R',x:70,y:65},{id:'VOOR_L',label:'VOOR-L',x:30,y:30},{id:'VOOR_R',label:'VOOR-R',x:70,y:30}],
-  'sv6_212': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:30,y:68},{id:'DEF_R',label:'DEF-R',x:70,y:68},{id:'MID',label:'MID',x:50,y:48},{id:'AANV_L',label:'AANV-L',x:32,y:22},{id:'AANV_R',label:'AANV-R',x:68,y:22}],
-  'sv6_131': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF',label:'DEF',x:50,y:68},{id:'MID_L',label:'MID-L',x:25,y:45},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:75,y:45},{id:'AANV',label:'AANV',x:50,y:20}],
-  'sv6_221': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:30,y:68},{id:'DEF_R',label:'DEF-R',x:70,y:68},{id:'MID_L',label:'MID-L',x:30,y:42},{id:'MID_R',label:'MID-R',x:70,y:42},{id:'AANV',label:'AANV',x:50,y:18}],
-  'sv7_321': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:25,y:68},{id:'DEF_C',label:'DEF-C',x:50,y:72},{id:'DEF_R',label:'DEF-R',x:75,y:68},{id:'MID_L',label:'MID-L',x:32,y:44},{id:'MID_R',label:'MID-R',x:68,y:44},{id:'AANV',label:'AANV',x:50,y:18}],
-  'sv7_231': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:32,y:68},{id:'DEF_R',label:'DEF-R',x:68,y:68},{id:'MID_L',label:'MID-L',x:20,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:80,y:46},{id:'AANV',label:'AANV',x:50,y:18}],
-  'sv7_222': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:32,y:68},{id:'DEF_R',label:'DEF-R',x:68,y:68},{id:'MID_L',label:'MID-L',x:30,y:44},{id:'MID_R',label:'MID-R',x:70,y:44},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
-  'sv8_331': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:70},{id:'DEF_C',label:'DEF-C',x:50,y:74},{id:'DEF_R',label:'DEF-R',x:78,y:70},{id:'MID_L',label:'MID-L',x:22,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:78,y:46},{id:'AANV',label:'AANV',x:50,y:18}],
-  'sv8_232': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:30,y:70},{id:'DEF_R',label:'DEF-R',x:70,y:70},{id:'MID_L',label:'MID-L',x:20,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:80,y:46},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
-  'sv8_322': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:70},{id:'DEF_C',label:'DEF-C',x:50,y:74},{id:'DEF_R',label:'DEF-R',x:78,y:70},{id:'MID_L',label:'MID-L',x:32,y:44},{id:'MID_R',label:'MID-R',x:68,y:44},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
-  'sv9_332': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:72},{id:'DEF_C',label:'DEF-C',x:50,y:76},{id:'DEF_R',label:'DEF-R',x:78,y:72},{id:'MID_L',label:'MID-L',x:22,y:48},{id:'MID_C',label:'MID-C',x:50,y:50},{id:'MID_R',label:'MID-R',x:78,y:48},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
-  'sv9_341': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:22,y:72},{id:'DEF_C',label:'DEF-C',x:50,y:76},{id:'DEF_R',label:'DEF-R',x:78,y:72},{id:'MID_L',label:'MID-L',x:15,y:46},{id:'MID_CL',label:'MID-CL',x:40,y:48},{id:'MID_CR',label:'MID-CR',x:60,y:48},{id:'MID_R',label:'MID-R',x:85,y:46},{id:'AANV',label:'AANV',x:50,y:18}],
-  'sv9_233': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'DEF-L',x:32,y:70},{id:'DEF_R',label:'DEF-R',x:68,y:70},{id:'MID_L',label:'MID-L',x:22,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:78,y:46},{id:'AANV_L',label:'AANV-L',x:25,y:18},{id:'AANV_C',label:'AANV-C',x:50,y:15},{id:'AANV_R',label:'AANV-R',x:75,y:18}],
+  '352': [{id:'GK',label:'GK',x:50,y:88},{id:'CB_L',label:'CV-L',x:26,y:75},{id:'CB_C',label:'CV-C',x:50,y:78},{id:'CB_R',label:'CV-R',x:74,y:75},{id:'LWB',label:'VV-L',x:10,y:55},{id:'CM_L',label:'MID-L',x:32,y:55},{id:'CM_C',label:'MID-C',x:50,y:60},{id:'CM_R',label:'MID-R',x:68,y:55},{id:'RWB',label:'VV-R',x:90,y:55},{id:'ST_L',label:'AANV-L',x:36,y:22},{id:'ST_R',label:'AANV-R',x:64,y:22}],
+  '532': [{id:'GK',label:'GK',x:50,y:88},{id:'LWB',label:'VV-L',x:8,y:68},{id:'CB_L',label:'CV-L',x:28,y:75},{id:'CB_C',label:'CV-C',x:50,y:78},{id:'CB_R',label:'CV-R',x:72,y:75},{id:'RWB',label:'VV-R',x:92,y:68},{id:'CM_L',label:'MID-L',x:28,y:52},{id:'CM_C',label:'MID-C',x:50,y:55},{id:'CM_R',label:'MID-R',x:72,y:52},{id:'ST_L',label:'AANV-L',x:36,y:22},{id:'ST_R',label:'AANV-R',x:64,y:22}],
+  '4222': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'VV-L',x:14,y:72},{id:'CB_L',label:'CV-L',x:36,y:75},{id:'CB_R',label:'CV-R',x:64,y:75},{id:'RB',label:'VV-R',x:86,y:72},{id:'VM_L',label:'MID-L',x:36,y:53},{id:'VM_R',label:'MID-R',x:64,y:53},{id:'AM_L',label:'AM-L',x:24,y:36},{id:'AM_R',label:'AM-R',x:76,y:36},{id:'ST_L',label:'AANV-L',x:14,y:16},{id:'ST_R',label:'AANV-R',x:86,y:16}],
+  '13421': [{id:'GK',label:'GK',x:50,y:88},{id:'CB_L',label:'CV-L',x:26,y:75},{id:'CB_C',label:'CV-C',x:50,y:78},{id:'CB_R',label:'CV-R',x:74,y:75},{id:'LM',label:'MID-L',x:10,y:57},{id:'CM_L',label:'MID-CL',x:36,y:60},{id:'CM_R',label:'MID-CR',x:64,y:60},{id:'RM',label:'MID-R',x:90,y:57},{id:'AM_L',label:'AM-L',x:36,y:38},{id:'AM_R',label:'AM-R',x:64,y:38},{id:'CF',label:'AANV-C',x:50,y:16}],
+  '14231': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'VV-L',x:14,y:72},{id:'CB_L',label:'CV-L',x:36,y:75},{id:'CB_R',label:'CV-R',x:64,y:75},{id:'RB',label:'VV-R',x:86,y:72},{id:'DM_L',label:'MID-L',x:38,y:57},{id:'DM_R',label:'MID-R',x:62,y:57},{id:'LAM',label:'AM-L',x:18,y:38},{id:'CAM',label:'AM-C',x:50,y:38},{id:'RAM',label:'AM-R',x:82,y:38},{id:'CF',label:'AANV-C',x:50,y:16}],
+  '433a': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'VV-L',x:14,y:72},{id:'CB_L',label:'CV-L',x:36,y:75},{id:'CB_R',label:'CV-R',x:64,y:75},{id:'RB',label:'VV-R',x:86,y:72},{id:'CM_L',label:'MID-L',x:22,y:52},{id:'CM_C',label:'MID-C',x:50,y:60},{id:'CM_R',label:'MID-R',x:78,y:52},{id:'LW',label:'AM-L',x:14,y:28},{id:'ST',label:'AANV-C',x:50,y:16},{id:'RW',label:'AM-R',x:86,y:28}],
+  '442v': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'VV-L',x:14,y:72},{id:'CB_L',label:'CV-L',x:36,y:75},{id:'CB_R',label:'CV-R',x:64,y:75},{id:'RB',label:'VV-R',x:86,y:72},{id:'LM',label:'MID-L',x:14,y:52},{id:'CM_L',label:'MID-CL',x:38,y:55},{id:'CM_R',label:'MID-CR',x:62,y:55},{id:'RM',label:'MID-R',x:86,y:52},{id:'ST_L',label:'AANV-L',x:36,y:20},{id:'ST_R',label:'AANV-R',x:64,y:20}],
+  '442r': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'VV-L',x:14,y:72},{id:'CB_L',label:'CV-L',x:36,y:75},{id:'CB_R',label:'CV-R',x:64,y:75},{id:'RB',label:'VV-R',x:86,y:72},{id:'LM',label:'MID-L',x:14,y:52},{id:'CM_A',label:'AM-C',x:50,y:40},{id:'CM_V',label:'MID-C',x:50,y:60},{id:'RM',label:'MID-R',x:86,y:52},{id:'ST_L',label:'AANV-L',x:36,y:20},{id:'ST_R',label:'AANV-R',x:64,y:20}],
+  '433b': [{id:'GK',label:'GK',x:50,y:88},{id:'LB',label:'VV-L',x:14,y:72},{id:'CB_L',label:'CV-L',x:36,y:75},{id:'CB_R',label:'CV-R',x:64,y:75},{id:'RB',label:'VV-R',x:86,y:72},{id:'CM_L',label:'MID-L',x:36,y:55},{id:'CM_C',label:'AM-C',x:50,y:45},{id:'CM_R',label:'MID-R',x:64,y:55},{id:'LW',label:'AM-L',x:14,y:28},{id:'ST',label:'AANV-C',x:50,y:16},{id:'RW',label:'AM-R',x:86,y:28}],
+  'sv4_22': [{id:'ACHT_L',label:'VV-L',x:30,y:65},{id:'ACHT_R',label:'VV-R',x:70,y:65},{id:'VOOR_L',label:'AANV-L',x:30,y:30},{id:'VOOR_R',label:'AANV-R',x:70,y:30}],
+  'sv6_212': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:30,y:68},{id:'DEF_R',label:'VV-R',x:70,y:68},{id:'MID',label:'MID-C',x:50,y:48},{id:'AANV_L',label:'AANV-L',x:32,y:22},{id:'AANV_R',label:'AANV-R',x:68,y:22}],
+  'sv6_131': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF',label:'CV-C',x:50,y:68},{id:'MID_L',label:'MID-L',x:25,y:45},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:75,y:45},{id:'AANV',label:'AANV-C',x:50,y:20}],
+  'sv6_221': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:30,y:68},{id:'DEF_R',label:'VV-R',x:70,y:68},{id:'MID_L',label:'MID-L',x:30,y:42},{id:'MID_R',label:'MID-R',x:70,y:42},{id:'AANV',label:'AANV-C',x:50,y:18}],
+  'sv7_321': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:25,y:68},{id:'DEF_C',label:'CV-C',x:50,y:72},{id:'DEF_R',label:'VV-R',x:75,y:68},{id:'MID_L',label:'MID-L',x:32,y:44},{id:'MID_R',label:'MID-R',x:68,y:44},{id:'AANV',label:'AANV-C',x:50,y:18}],
+  'sv7_231': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:32,y:68},{id:'DEF_R',label:'VV-R',x:68,y:68},{id:'MID_L',label:'MID-L',x:20,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:80,y:46},{id:'AANV',label:'AANV-C',x:50,y:18}],
+  'sv7_222': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:32,y:68},{id:'DEF_R',label:'VV-R',x:68,y:68},{id:'MID_L',label:'MID-L',x:30,y:44},{id:'MID_R',label:'MID-R',x:70,y:44},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv8_331': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:22,y:70},{id:'DEF_C',label:'CV-C',x:50,y:74},{id:'DEF_R',label:'VV-R',x:78,y:70},{id:'MID_L',label:'MID-L',x:22,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:78,y:46},{id:'AANV',label:'AANV-C',x:50,y:18}],
+  'sv8_232': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:30,y:70},{id:'DEF_R',label:'VV-R',x:70,y:70},{id:'MID_L',label:'MID-L',x:20,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:80,y:46},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv8_322': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:22,y:70},{id:'DEF_C',label:'CV-C',x:50,y:74},{id:'DEF_R',label:'VV-R',x:78,y:70},{id:'MID_L',label:'MID-L',x:32,y:44},{id:'MID_R',label:'MID-R',x:68,y:44},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv9_332': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:22,y:72},{id:'DEF_C',label:'CV-C',x:50,y:76},{id:'DEF_R',label:'VV-R',x:78,y:72},{id:'MID_L',label:'MID-L',x:22,y:48},{id:'MID_C',label:'MID-C',x:50,y:50},{id:'MID_R',label:'MID-R',x:78,y:48},{id:'AANV_L',label:'AANV-L',x:35,y:18},{id:'AANV_R',label:'AANV-R',x:65,y:18}],
+  'sv9_341': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:22,y:72},{id:'DEF_C',label:'CV-C',x:50,y:76},{id:'DEF_R',label:'VV-R',x:78,y:72},{id:'MID_L',label:'MID-L',x:15,y:46},{id:'MID_CL',label:'MID-CL',x:40,y:48},{id:'MID_CR',label:'MID-CR',x:60,y:48},{id:'MID_R',label:'MID-R',x:85,y:46},{id:'AANV',label:'AANV-C',x:50,y:18}],
+  'sv9_233': [{id:'GK',label:'GK',x:50,y:88},{id:'DEF_L',label:'VV-L',x:32,y:70},{id:'DEF_R',label:'VV-R',x:68,y:70},{id:'MID_L',label:'MID-L',x:22,y:46},{id:'MID_C',label:'MID-C',x:50,y:48},{id:'MID_R',label:'MID-R',x:78,y:46},{id:'AANV_L',label:'AANV-L',x:25,y:18},{id:'AANV_C',label:'AANV-C',x:50,y:15},{id:'AANV_R',label:'AANV-R',x:75,y:18}],
 };
 
 const FORMATIE_LABELS = {
@@ -205,7 +205,7 @@ function renderMiniField(w) {
   const namenPerPos = {};
   w.opstelling.forEach(o => { namenPerPos[o.pos] = o.naam; });
   const slots = posities.map(p => {
-    const naam = namenPerPos[p.label] || namenPerPos[p.id];
+    const naam = namenPerPos[p.id.replace(/_/g, '-')];
     if (!naam) return '';
     return `<div class="fslot" style="left:${Number(p.x) || 0}%;top:${Number(p.y) || 0}%">
       <div class="ppill"><span class="ppill-rol ${fieldRoleClass(p.label)}">${esc(p.label)}</span><span class="ppill-nm">${esc(String(naam).split(' ')[0])}</span></div>
@@ -232,9 +232,15 @@ function trainerLinkIcon(groot) {
   return `<a href="index.html" title="Naar de trainersapp" class="btn btn--secondary btn--icon" style="width:${maat};height:${maat};flex-shrink:0">🏠</a>`;
 }
 
+// Even geen verbinding: laten staan wat er al stond, de volgende verversing vult het aan.
+function toonGeenVerbinding(app) {
+  if (!app.dataset.geladen) app.innerHTML = '<div class="empty">Geen verbinding. We proberen het vanzelf opnieuw.</div>';
+}
+
 async function renderOverzicht() {
   const app = document.getElementById('app');
   const wedstrijden = await sbGet('live_wedstrijden?select=*&order=iso_date.asc');
+  if (!wedstrijden) { toonGeenVerbinding(app); return; }
 
   const kaart = w => {
     const [thuis, uit] = teamNamen(w);
@@ -271,6 +277,7 @@ async function renderOverzicht() {
   }
   html += `</div>`;
   app.innerHTML = html;
+  app.dataset.geladen = '1';
 }
 
 // Vaste systemen staan hierboven hardcoded; een zelfgemaakt (sleepbaar) systeem
@@ -280,19 +287,22 @@ async function renderOverzicht() {
 // 8-seconden-polling hieronder).
 async function laadCustomFormatieIndienNodig(w) {
   if (!w.formatie || FORMATIES[w.formatie]) return;
-  const [f] = await sbGet('custom_formaties?select=*&id=eq.' + encodeURIComponent(w.formatie));
+  const [f] = await sbGet('custom_formaties?select=*&id=eq.' + encodeURIComponent(w.formatie)) || [];
   if (!f) return;
   const posities = typeof f.posities === 'string' ? JSON.parse(f.posities || '[]') : (f.posities || []);
-  FORMATIES[w.formatie] = posities.map(p => ({ id: p.id, label: p.id.replace(/_/g, '-'), x: p.x, y: p.y }));
+  FORMATIES[w.formatie] = posities.map(p => ({ id: p.id, label: p.label || p.id.replace(/_/g, '-'), x: p.x, y: p.y }));
   FORMATIE_LABELS[w.formatie] = f.titel;
 }
 
 async function renderDetail(id) {
   const app = document.getElementById('app');
-  const [w] = await sbGet('live_wedstrijden?select=*&id=eq.' + encodeURIComponent(id));
+  const gevonden = await sbGet('live_wedstrijden?select=*&id=eq.' + encodeURIComponent(id));
+  if (!gevonden) { toonGeenVerbinding(app); return; }
+  const w = gevonden[0];
   if (!w) { app.innerHTML = `<div class="empty">Wedstrijd niet gevonden.<br><a href="live.html">← Terug naar overzicht</a></div>`; return; }
   await laadCustomFormatieIndienNodig(w);
   const updates = await sbGet('live_updates?select=*&wedstrijd_id=eq.' + encodeURIComponent(id) + '&order=created_at.desc');
+  if (!updates) { toonGeenVerbinding(app); return; }
   const [thuis, uit] = teamNamen(w);
   const isLive = w.status === 'live_1e' || w.status === 'live_2e';
   // Het verloop heeft op tablet/desktop een eigen scrollbalk. Bij elke verversing
@@ -301,6 +311,7 @@ async function renderDetail(id) {
   const oudVerloop = app.querySelector('.pub-verloop');
   const verloopScroll = oudVerloop && app.dataset.wedstrijd === String(id) ? oudVerloop.scrollTop : 0;
   app.dataset.wedstrijd = String(id);
+  app.dataset.geladen = '1';
 
   app.innerHTML = `
     <div class="appbar pub-appbar" style="display:block">
@@ -393,7 +404,7 @@ function startRealtime() {
     } else if (m.event === 'postgres_changes') {
       verversStraks();
     } else if (m.event === 'phx_close' || m.event === 'phx_error') {
-      try { ws.close(); } catch (_) {}
+      ws.close();
     }
   };
   ws.onclose = () => {

@@ -13,8 +13,8 @@ Zoeken: `grep -n "─── " index.html` (alle kopjes), `grep -n "function naam
 
 ### Basis
 - `─── Thema`: `kiesThemaV2`, `pasThemaV2Toe` (licht/donker/systeem)
-- `─── Data direct uit localStorage`: `esc` (altijd bij invoer in HTML),
-  `toonVeldFout`, `spelers`, `actieveSpelers`, `wedstrijden`, `customWeken`
+- `─── Data direct uit localStorage`: `toonVeldFout`, `tweedeTik` (zeker weten?),
+  `meldOpslagFout`, `spelers`, `actieveSpelers`, `wedstrijden`, `customWeken`
 - `─── "In gebruik"-checks`: `gebruikteCategorieen` e.d. (blokkeert verwijderen)
 - `─── Spelerbeoordelingen`: `laadBeoordelingenV2`
 - `─── Formaties: ingebouwde systemen`: `alleFormatiesV2` (op id opzoeken)
@@ -72,7 +72,7 @@ Zoeken: `grep -n "─── " index.html` (alle kopjes), `grep -n "function naam
 - `─── Kaart geven`: `openKaartSheet`, `ltAfrondenKaart`, `ltSyncNotities`
 - `─── @tag in notities`: `ltMentionQuery`, `ltNotitieInput`
 - `─── Spraaknotities`: ook het Live-scherm zelf: `renderLiveTrainer`,
-  `ltVoegNotitieToe`, `ltIntrekken`, `ltPubliekeNotitieTekst`, `ltToggleSpraak`
+  `ltStand` (bewaard voor herladen), `ltVoegNotitieToe`, `ltIntrekken`, `ltPubliekeNotitieTekst`, `ltToggleSpraak`
 - `─── Wissel — twee stappen`: `openWisselSheet`, `bevestigWissel`
 - `─── Formatie wijzigen tijdens Live`, `─── Snel wisselen tussen hoofd-`:
   `openFormatieWijzigenSheet`, `fwPlaatsSpeler`, `bevestigFormatiewissel`
@@ -101,8 +101,8 @@ Zoeken: `grep -n "─── " index.html` (alle kopjes), `grep -n "function naam
 ## app.js
 
 ### Verbinding en inloggen
-- `─── AUTH`: `sbFetch` (één poging), `sbWrite` (met herhaling; standaard
-  voor opslaan, enkele functies gebruiken bewust `sbFetch`: zie opmerking daar)
+- `─── AUTH`: `sbFetch` (één poging), `sbWrite` (met herhaling; voor opslaan),
+  `sbFetchAlles`/`haalRijen` (lijsten, voorbij 1000 rijen)
 - `─── Live-wachtrij`: `sbLive`, `verstuurLiveWachtrij`,
   `verwerkLiveWachtrij`, `liveWachtrijBevat`
 - `─── Auth-functies`: `signIn`, `signOut`, `refreshAuthSession`
@@ -121,7 +121,7 @@ Spelers, Oefeningen, Categorieën, Wedstrijden, Trainingsweken: `create…`,
   `saveAanwezigheidRemote`
 - `Cascade-hernoemen`: `cascadeHernoemAfwezigheidsreden`, `cascadeHernoemWisselreden`
 - `Live-scorebord synchronisatie`: `syncLiveWedstrijd`, `pushLiveScore`,
-  `syncActueleLiveOpstelling`
+  `syncActueleLiveOpstelling`, `haalLiveNotities`
 - `Live pushacties`: `setLiveStatus`, `pushLiveUpdate`, `intrekkenLiveUpdate`
 - `Wissels`, `Positiewissels`, `Formatiewissels`: `registreerWissel`,
   `registreerPositieWissel`, `registreerFormatieWissel`
@@ -141,4 +141,4 @@ Spelers, Oefeningen, Categorieën, Wedstrijden, Trainingsweken: `create…`,
 ### Constanten en hulp
 `─── FORMATIES LIBRARY` (`FORMATIES_BUILTIN`), `─── SPELVORM` (`loadSpelvorm`,
 `saveFormatie`), `─── TEAM INSTELLINGEN`, `─── Spelerontwikkeling: gedeelde constanten`
-(`FORM_SKILLS`), `─── UTILITIES` (`genId`, `showToast`, `toonUpdateMelding`).
+(`FORM_SKILLS`), `─── UTILITIES` (`esc`: altijd bij invoer in HTML, `genId`, `showToast`, `toonUpdateMelding`).

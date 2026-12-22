@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formaties live.html gelijk aan app.js</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}li{margin:2px 0}</style>
+</head>
+<body>
+<h1>Formaties live.html gelijk aan app.js</h1>
+<p><code>live.html</code> heeft bewust een eigen kopie van de formaties. Deze test bewaakt dat die gelijk blijft aan <code>FORMATIES_BUILTIN</code> in <code>app.js</code>. Openen via <code>.claude/check.sh</code> of een webserver.</p>
+<ul id="uitslag"></ul>
+<script src="../app.js"></script>
+<script>
+const resultaten = [];
+function testGelijk(naam, verwacht, werkelijk) {
+  const ok = JSON.stringify(verwacht) === JSON.stringify(werkelijk);
+  resultaten.push({ naam, ok, tekst: ok ? '' : ' — verwacht ' + JSON.stringify(verwacht) + ', kreeg ' + JSON.stringify(werkelijk) });
+}
+async function test(naam, fn) {
+  try { await fn(); } catch (e) { resultaten.push({ naam, ok: false, tekst: ' — ' + e.name + ': ' + e.message }); }
+}
+
+(async () => {
+  await test('live.html lezen en vergelijken', () => {
+    const x = new XMLHttpRequest(); x.open('GET', '../live.html', false); x.send();
+    const blok = naam => {
+      const m = x.responseText.match(new RegExp('const ' + naam + ' = (\\{[\\s\\S]*?\\n\\});'));
+      if (!m) throw new Error(naam + ' niet gevonden in live.html');
+      return new Function('return ' + m[1])();
+    };
+    const live = blok('FORMATIES'), labels = blok('FORMATIE_LABELS');
+    testGelijk('zelfde systemen', Object.keys(FORMATIES_BUILTIN).sort(), Object.keys(live).sort());
+    testGelijk('elk systeem heeft een naam', Object.keys(live).sort(), Object.keys(labels).sort());
+    Object.entries(FORMATIES_BUILTIN).forEach(([id, f]) => {
+      const uitApp = f.pos.map(p => [p.id, p.label, p.x, p.y]);
+      testGelijk(id, uitApp, (live[id] || []).map(p => [p.id, p.label, p.x, p.y]));
+    });
+  });
+
+  const ul = document.getElementById('uitslag');
+  resultaten.forEach(r => {
+    const li = document.createElement('li');
+    li.textContent = (r.ok ? '✅ ' : '❌ ') + r.naam + r.tekst;
+    ul.appendChild(li);
+    console.log(li.textContent);
+  });
+  const fout = resultaten.filter(r => !r.ok).length;
+  document.title = (fout ? '❌ ' + fout + ' fout' : '✅ alles groen') + ' — formaties gelijk';
+})();
+</script>
+</body>
+</html>

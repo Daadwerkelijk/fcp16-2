@@ -1,4 +1,4 @@
-const CACHE = 'fcp162-v240';
+const CACHE = 'fcp162-v241';
 // Andere apps van de gebruiker draaien op hetzelfde domein (daadwerkelijk.github.io)
 // en delen de cache-opslag: alleen caches met dit voorvoegsel zijn van fcp16-2.
 const VOORVOEGSEL = 'fcp162-';
@@ -23,9 +23,11 @@ self.addEventListener('install', e => {
   e.waitUntil(
     // cache: 'reload' slaat de HTTP-cache van de browser over (GitHub Pages geeft
     // max-age=600), anders kan een nieuwe versie oude bestanden in zijn cache krijgen.
-    caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))).catch(() => {}))
+    // Mislukt er een bestand (zwak bereik), dan mislukt de installatie en blijft de oude,
+    // complete versie werken; de browser probeert het later opnieuw.
+    caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
@@ -53,26 +55,17 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
-  // Supabase en CDN altijd live ophalen
-  if (
-    url.hostname.includes('supabase.co') ||
-    url.hostname.includes('googleapis') ||
-    url.hostname.includes('gstatic') ||
-    url.hostname.includes('cdnjs') ||
-    url.hostname.includes('jsdelivr')
-  ) {
-    e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
-    return;
-  }
-  // App bestanden: cache-first, bij missen ophalen en cachen
-  e.respondWith(
-    caches.match(e.request).then(cached => {
-      if (cached) return cached;
-      return fetch(e.request).then(r => {
-        const cl = r.clone();
-        caches.open(CACHE).then(cache => cache.put(e.request, cl));
-        return r;
-      });
-    })
-  );
+  // Alles van een ander domein (Supabase) en het versiebestand zelf: altijd rechtstreeks.
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.endsWith('/sw.js')) return;
+  // App-bestanden: eerst uit de cache, bij missen ophalen en bewaren. Bij het openen van een
+  // pagina telt het deel na het ? niet mee (live.html?wedstrijd=…): zo werkt die ook offline
+  // en komen er geen persoonlijke links van het spelerformulier in de cache.
+  const pagina = e.request.mode === 'navigate';
+  e.respondWith(caches.open(CACHE).then(async c => {
+    const bewaard = await c.match(e.request, { ignoreSearch: pagina });
+    if (bewaard) return bewaard;
+    const vers = await fetch(e.request);
+    if (vers.ok && !pagina) c.put(e.request, vers.clone());
+    return vers;
+  }));
 });
